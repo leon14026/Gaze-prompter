@@ -543,7 +543,7 @@ summary:focus-visible {
   border-radius: 18px;
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
   overflow: hidden;
-  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
   will-change: transform;
 }
 

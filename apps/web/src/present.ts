@@ -71,8 +71,8 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     { class: 'help' },
     h('strong', null, 'Look at another area for a moment and the script follows. '),
     o.deck
-      ? '→/←: next/previous slide · B: blank audience screen · V: voice on/off · R: re-anchor voice · Space: pause gaze scroll · P: pin · ↑/↓: scroll · +/−: text size · C: recalibrate · Esc: exit'
-      : 'Space: pause auto-scroll · P: pin · ←/→: sections · ↑/↓: scroll · V: voice on/off · R: re-anchor voice · +/−: text size · D: gaze dot · H: status · C: recalibrate · Esc: exit',
+      ? '→/←: next/previous slide · B: blank audience screen · V: voice on/off · R: re-anchor voice · Space: pause gaze scroll · P: pin · ↑/↓: scroll · +/−: text size · [ ]: panel speed · C: recalibrate · Esc: exit'
+      : 'Space: pause auto-scroll · P: pin · ←/→: sections · ↑/↓: scroll · V: voice on/off · R: re-anchor voice · +/−: text size · [ ]: panel speed · D: gaze dot · H: status · C: recalibrate · Esc: exit',
   );
   const grid = h('div', { class: 'grid-lines' });
   // Help text first so the panel is always drawn over it.
@@ -84,7 +84,10 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
   host.appendChild(root);
 
   /* ---------- State ---------- */
-  const placement = new PlacementEngine({ dwellMs: settings.dwellMs }, { col: 1, row: 0 });
+  const placement = new PlacementEngine(
+    { dwellMs: settings.dwellMs, cooldownMs: settings.moveCooldownMs },
+    { col: 1, row: 0 },
+  );
   const filter = new OneEuro2D(GAZE.filter.minCutoff, GAZE.filter.beta, GAZE.filter.dCutoff);
   const detector = new FixationDetector({
     minDurationMs: GAZE.fixation.minDurationMs,
@@ -129,7 +132,7 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     root.classList.toggle('dim-spoken', settings.dimSpoken);
     gazeDot.style.display = settings.showGazeDot ? '' : 'none';
     hud.style.display = settings.showHud ? '' : 'none';
-    placement.setOptions({ dwellMs: settings.dwellMs });
+    placement.setOptions({ dwellMs: settings.dwellMs, cooldownMs: settings.moveCooldownMs });
     scroller.enabled = settings.gazeScroll && !voiceDrives();
   }
 
@@ -204,7 +207,14 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
       scroller.reset();
     }
 
-    const ev = placement.update({ t: f.t, fixation, faceOk, viewport: { w: W, h: H }, panelRect });
+    const ev = placement.update({
+      t: f.t,
+      fixation,
+      fixationStartT: detector.current()?.startT,
+      faceOk,
+      viewport: { w: W, h: H },
+      panelRect,
+    });
     if (ev) {
       layout(true);
       scroller.reset();
@@ -357,7 +367,7 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
       text = '🎙 voice stopped';
     } else if (st.engine !== 'listening') {
       cls += ' idle';
-      text = '🎙 starting…';
+      text = st.note ? '🎙 downloading speech model…' : '🎙 starting…';
     } else if (st.lost) {
       cls += ' warn';
       text = '🎙 lost your place · R to re-anchor';
@@ -603,9 +613,29 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
       case '_':
         changeFont(-2);
         break;
+      case '[':
+        changeShiftSpeed(-50);
+        break;
+      case ']':
+        changeShiftSpeed(50);
+        break;
       default:
         break;
     }
+  }
+
+  /** Make the panel quicker (`[`) or slower (`]`) to follow your eyes. */
+  function changeShiftSpeed(deltaMs: number): void {
+    const { min, max } = SETTING_LIMITS.dwellMs;
+    const next = clamp(settings.dwellMs + deltaMs, min, max);
+    if (next === settings.dwellMs) {
+      showToast(`Look-away time is already at its ${deltaMs < 0 ? 'fastest' : 'slowest'}: ${(next / 1000).toFixed(2)}s`);
+      return;
+    }
+    settings.dwellMs = next;
+    applySettingsToDom();
+    o.onSettingsChange({ ...settings });
+    showToast(`Panel moves after ${(next / 1000).toFixed(2)}s of looking away`);
   }
 
   function onWheel(e: WheelEvent): void {

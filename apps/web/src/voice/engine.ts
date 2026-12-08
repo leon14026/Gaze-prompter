@@ -10,7 +10,7 @@ export interface Hypothesis {
 
 export type EngineState =
   | { kind: 'idle' }
-  | { kind: 'starting' }
+  | { kind: 'starting'; note?: string }
   | { kind: 'listening' }
   | { kind: 'error'; message: string };
 

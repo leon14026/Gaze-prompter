@@ -162,10 +162,18 @@ def main():
         time.sleep(2.0)
         check('panel stays put while reading inside it', translate(page, '.panel') == start_pos)
 
-        look(page, 0.9, 0.9)
+        # Time from looking away to the panel starting to move (default look-away time is 0.2 s).
+        page.evaluate("""() => {
+          window.__mv = null;
+          new MutationObserver(() => { if (window.__mv === null) window.__mv = performance.now(); })
+            .observe(document.querySelector('.panel'), {attributes: true, attributeFilter: ['style']});
+          window.__t0 = performance.now(); window.__vg.x = 0.9; window.__vg.y = 0.9;
+        }""")
         time.sleep(1.6)
         hud = page.inner_text('.hud')
         check('panel moves to the zone you hold your gaze on', translate(page, '.panel') != start_pos and 'zone C3' in hud, hud)
+        lag = page.evaluate('window.__mv === null ? null : window.__mv - window.__t0')
+        check('panel starts moving within 0.7 s of looking away (0.2 s look-away time)', lag is not None and lag < 700, f'{lag:.0f} ms' if lag is not None else 'never moved')
         page.screenshot(path=f'{SHOTS}/04-presenting-moved.png')
 
         r = rect(page, '.panel')

@@ -78,6 +78,7 @@ export function mountApp(root: HTMLElement): void {
   // Slides
   const pdfInput = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true });
   const pdfLoadBtn = h('button', { class: 'btn small', type: 'button' }, 'Load slides (PDF)…');
+  const pdfExampleBtn = h('button', { class: 'btn small ghost', type: 'button' }, 'Use example slides');
   const pdfRemoveBtn = h('button', { class: 'btn small ghost', type: 'button', hidden: true }, 'Remove slides');
   const pdfInfo = h('p', { class: 'muted' });
   const pdfCheck = h('p', { class: 'status' });
@@ -111,7 +112,7 @@ export function mountApp(root: HTMLElement): void {
     h(
       'header',
       { class: 'hero' },
-      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.2 early preview')),
+      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.2.1 early preview')),
       h(
         'p',
         { class: 'lede' },
@@ -151,7 +152,7 @@ export function mountApp(root: HTMLElement): void {
         { class: 'muted' },
         'Load your slides as a PDF (in Google Slides: File → Download → PDF). You see the current and next slide here, the audience sees the current one in a second window, and the script jumps to each slide’s part. Slides stay in this browser.',
       ),
-      h('div', { class: 'row' }, pdfLoadBtn, pdfRemoveBtn, pdfInput),
+      h('div', { class: 'row' }, pdfLoadBtn, pdfExampleBtn, pdfRemoveBtn, pdfInput),
       slidesBox,
       h('div', { class: 'row' }, audBtn, audChip),
       audStatus,
@@ -266,6 +267,7 @@ export function mountApp(root: HTMLElement): void {
       slider('Panel height', 'panelHeight', 0.01, (v) => `${Math.round(v * 100)}%`),
       slider('Panel opacity', 'panelOpacity', 0.02, (v) => `${Math.round(v * 100)}%`),
       slider('Look-away time before the panel moves', 'dwellMs', 50, (v) => `${(v / 1000).toFixed(2)}s`),
+      slider('Pause after the panel moves', 'moveCooldownMs', 50, (v) => `${(v / 1000).toFixed(2)}s`),
       slider('Reading line (voice)', 'readingLine', 0.01, (v) => `${Math.round(v * 100)}% from the top`),
       slider('Wait after I stop talking (voice)', 'stopDelayMs', 50, (v) => `${(v / 1000).toFixed(2)}s`),
       sensitivity(),
@@ -357,6 +359,8 @@ export function mountApp(root: HTMLElement): void {
   voiceToggle.addEventListener('change', () => {
     settings = { ...settings, voiceFollow: voiceToggle.checked };
     saveSettings(settings);
+    // Turning voice on fetches the speech model right away, so it is ready by the time you present.
+    if (settings.voiceFollow) voiceCheck.refresh(true);
   });
   for (const input of [engineDevice, engineCloud]) {
     input.addEventListener('change', () => {
@@ -430,6 +434,30 @@ export function mountApp(root: HTMLElement): void {
     void pollAudience();
   }
 
+  /** Open a PDF from a file or from the app itself, keep it for the audience window, and show it. */
+  async function openPdf(read: () => Promise<ArrayBuffer>, name: string): Promise<boolean> {
+    showNotice(null);
+    audStatus.textContent = '';
+    pdfInfo.textContent = 'Opening…';
+    slidesBox.hidden = false;
+    try {
+      const data = await read();
+      const id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const next = await SlideDeck.open(data, name, id);
+      try {
+        await saveDeck({ id, name, data, savedAt: Date.now() });
+      } catch {
+        showNotice('The slides work here, but this browser would not store them, so the audience window cannot open them (private mode or no space).');
+      }
+      adoptDeck(next);
+      return true;
+    } catch (e) {
+      showNotice(e instanceof Error ? e.message : 'Could not open that PDF.');
+      refreshSlides();
+      return false;
+    }
+  }
+
   pdfLoadBtn.addEventListener('click', () => pdfInput.click());
   pdfInput.addEventListener('change', async () => {
     const file = pdfInput.files?.[0];
@@ -439,23 +467,19 @@ export function mountApp(root: HTMLElement): void {
       showNotice('That PDF is larger than 200 MB. Export it again with smaller images.');
       return;
     }
-    showNotice(null);
-    audStatus.textContent = '';
-    pdfInfo.textContent = 'Opening…';
-    slidesBox.hidden = false;
-    try {
-      const data = await file.arrayBuffer();
-      const id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const next = await SlideDeck.open(data, file.name, id);
-      try {
-        await saveDeck({ id, name: file.name, data, savedAt: Date.now() });
-      } catch {
-        showNotice('The slides work here, but this browser would not store them, so the audience window cannot open them (private mode or no space).');
-      }
-      adoptDeck(next);
-    } catch (e) {
-      showNotice(e instanceof Error ? e.message : 'Could not open that PDF.');
-      refreshSlides();
+    await openPdf(() => file.arrayBuffer(), file.name);
+  });
+
+  pdfExampleBtn.addEventListener('click', async () => {
+    pdfExampleBtn.disabled = true;
+    const ok = await openPdf(async () => {
+      const res = await fetch(new URL('example-slides.pdf', document.baseURI));
+      if (!res.ok) throw new Error('Could not load the example slides. Check your connection and try again.');
+      return res.arrayBuffer();
+    }, 'Example slides.pdf');
+    pdfExampleBtn.disabled = false;
+    if (ok && scriptText !== SAMPLE_SCRIPT) {
+      audStatus.textContent = 'Example slides loaded. They match the sample script: use “Use sample script” in step 2.';
     }
   });
 
@@ -707,6 +731,12 @@ export function mountApp(root: HTMLElement): void {
     setupEl.hidden = false;
     busy = false;
     void pollAudience();
+    // Settings changed with hotkeys while presenting (text size, panel speed) should show on the sliders.
+    const fresh = buildSettings();
+    if (settingsEl instanceof HTMLDetailsElement && fresh instanceof HTMLDetailsElement) fresh.open = settingsEl.open;
+    settingsEl.replaceWith(fresh);
+    settingsEl = fresh;
+    syncVoiceCard();
 
     if (reason === 'recalibrate') {
       // Already fullscreen from presenting; go straight to calibration.

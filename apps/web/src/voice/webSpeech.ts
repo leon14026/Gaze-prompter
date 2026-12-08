@@ -78,6 +78,48 @@ export async function installOnDevice(): Promise<boolean> {
   }
 }
 
+const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
+
+/** What the English speech model is, in words the presenter can act on. */
+export const MODEL_DOWNLOAD_NOTE = 'Downloading the English speech model (about 60 MB, one time)…';
+
+/**
+ * Make sure the on-device English model is installed, downloading it if needed.
+ * Resolves with the final availability. If the browser wants the person to start the download
+ * themselves (it can ask for a click), this resolves 'downloadable' and the caller shows a button.
+ */
+export async function ensureOnDeviceModel(onDownloading?: () => void, maxWaitMs = 5 * 60_000): Promise<Availability> {
+  let a = await onDeviceAvailability();
+  if (a === 'available' || a === 'unsupported' || a === 'unavailable') return a;
+
+  let installDone = false;
+  let installOk = true;
+  if (a === 'downloadable') {
+    onDownloading?.();
+    void installOnDevice().then((ok) => {
+      installDone = true;
+      installOk = ok;
+    });
+  } else {
+    onDownloading?.(); // already downloading (for example started in another tab)
+  }
+
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    await sleep(a === 'downloadable' ? 400 : 1500);
+    a = await onDeviceAvailability();
+    if (a === 'available' || a === 'unavailable') return a;
+    if (installDone && !installOk) return a; // blocked: the browser wants a click, or the download failed
+    if (installDone && installOk) {
+      // The install says it finished; give the availability check one more moment to catch up.
+      await sleep(600);
+      return onDeviceAvailability();
+    }
+    onDownloading?.();
+  }
+  return a;
+}
+
 const FATAL: Record<string, string> = {
   'not-allowed': 'Microphone access was blocked. Allow the microphone for this site, then try again.',
   'service-not-allowed': 'The browser would not start speech recognition. Check that the microphone is allowed.',
@@ -94,6 +136,7 @@ export class WebSpeechEngine extends BaseEngine {
   private lastLen = 0;
   private restarts: number[] = [];
   private usePhrases = true;
+  private startToken = 0;
 
   constructor(private readonly onDevice: boolean) {
     super();
@@ -109,10 +152,34 @@ export class WebSpeechEngine extends BaseEngine {
     this.wanted = true;
     this.restarts = [];
     this.setState({ kind: 'starting' });
+
+    if (this.onDevice) {
+      // Fetch the English model first if it is not on this computer yet.
+      const token = ++this.startToken;
+      if ((await onDeviceAvailability()) !== 'available') {
+        this.setState({ kind: 'starting', note: MODEL_DOWNLOAD_NOTE });
+        const after = await ensureOnDeviceModel();
+        if (token !== this.startToken || !this.wanted) return; // stopped while downloading
+        if (after === 'downloadable' || after === 'downloading') {
+          this.fail(
+            'The speech model could not be downloaded automatically. On the setup screen press “Download the English speech model”, then start again.',
+          );
+          return;
+        }
+        if (after === 'unavailable') {
+          this.fail('On-device speech is not available in this browser. Use Chrome or Edge 139 or newer, or switch to cloud mode in the setup screen.');
+          return;
+        }
+        this.setState({ kind: 'starting' });
+      } else if (token !== this.startToken || !this.wanted) {
+        return;
+      }
+    }
     this.begin(C);
   }
 
   stop(): void {
+    this.startToken++;
     this.wanted = false;
     const r = this.rec;
     this.rec = null;

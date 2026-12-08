@@ -15,7 +15,7 @@
 
 Voice following uses the browser's own Web Speech API (`SpeechRecognition`); no speech library or model ships with GazePrompter.
 
-- **On-device mode** (`processLocally`, Chrome and Edge 139+): the browser downloads an English speech model once and recognises speech on the computer. Audio stays local.
+- **On-device mode** (`processLocally`, Chrome and Edge 139+): the browser downloads an English speech model once (about 60 MB) and recognises speech on the computer. Audio stays local. GazePrompter asks the browser to start that download when you turn on *Follow my voice* (`SpeechRecognition.install`); the browser decides whether to allow it without a click or to ask first, and then the setup screen offers a *Download the English speech model* button.
 - **Cloud mode** (opt-in in the setup screen): the browser sends microphone audio to its maker's service (Google for Chrome, Microsoft for Edge), under that company's terms and privacy policy. GazePrompter shows a notice before this is used.
 
 GazePrompter itself only measures the microphone's loudness (in an AudioWorklet) to tell when you are talking, and never records audio.

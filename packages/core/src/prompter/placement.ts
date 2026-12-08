@@ -20,7 +20,7 @@ import {
   zoneCell,
   zoneOf,
 } from '../geometry';
-import { PLACEMENT } from '../config';
+import { DEFAULT_SETTINGS, PLACEMENT } from '../config';
 
 export interface PanelSize {
   w: number;
@@ -51,8 +51,8 @@ export interface PlacementOptions {
 }
 
 export const DEFAULT_PLACEMENT_OPTIONS: PlacementOptions = {
-  dwellMs: 600,
-  cooldownMs: PLACEMENT.cooldownMs,
+  dwellMs: DEFAULT_SETTINGS.dwellMs,
+  cooldownMs: DEFAULT_SETTINGS.moveCooldownMs,
   panelMarginPx: PLACEMENT.panelMarginPx,
   candidateStaleMs: PLACEMENT.candidateStaleMs,
 };
@@ -62,6 +62,11 @@ export interface PlacementInput {
   t: number;
   /** Current fixation centroid in viewport px, or null while the eyes are moving. */
   fixation: Point | null;
+  /**
+   * When the current fixation began (ms). If given, the dwell is counted from here, so the panel
+   * moves `dwellMs` after your eyes settled rather than `dwellMs` after the detector noticed.
+   */
+  fixationStartT?: number;
   /** False when the face is lost: the engine freezes and forgets any candidate. */
   faceOk: boolean;
   viewport: { w: number; h: number };
@@ -129,7 +134,7 @@ export class PlacementEngine {
   }
 
   update(input: PlacementInput): PlacementEvent | null {
-    const { t, fixation, faceOk, viewport, panelRect } = input;
+    const { t, fixation, faceOk, viewport, panelRect, fixationStartT } = input;
     this.lastT = t;
 
     if (this.pinnedFlag || !faceOk) {
@@ -160,7 +165,7 @@ export class PlacementEngine {
     }
 
     if (!this.candidate || !sameZone(this.candidate.zone, z)) {
-      this.candidate = { zone: z, since: t, lastSeen: t };
+      this.candidate = { zone: z, since: Math.min(t, fixationStartT ?? t), lastSeen: t };
       return null;
     }
 

@@ -17,6 +17,8 @@ import type { LevelSource } from './mic';
 export interface FollowerStatus {
   engine: EngineState['kind'];
   error?: string;
+  /** While starting: what is happening (for example the speech model is downloading). */
+  note?: string;
   vad: VadState;
   /** The speaker seems to be off-script. */
   lost: boolean;
@@ -63,6 +65,7 @@ export class VoiceFollower {
     return {
       engine: this.engineState.kind,
       error: this.engineState.kind === 'error' ? this.engineState.message : undefined,
+      note: this.engineState.kind === 'starting' ? this.engineState.note : undefined,
       vad: this.vad.state,
       lost: this.aligner.lost,
     };

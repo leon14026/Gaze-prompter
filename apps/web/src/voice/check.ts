@@ -6,12 +6,21 @@ import { Vad, type PrompterSettings } from '@gazeprompter/core';
 import { h } from '../dom';
 import { describeMicError } from './mic';
 import { createVoiceSession, type VoiceSession } from './session';
-import { installOnDevice, onDeviceAvailability, speechSupported, type Availability } from './webSpeech';
+import {
+  MODEL_DOWNLOAD_NOTE,
+  ensureOnDeviceModel,
+  onDeviceAvailability,
+  speechSupported,
+  type Availability,
+} from './webSpeech';
 
 export interface VoiceCheck {
   el: HTMLElement;
-  /** Re-check availability (call when the engine setting changes). */
-  refresh(): void;
+  /**
+   * Re-check availability (call when the engine setting changes). With `download`, a missing
+   * on-device model is fetched straight away (call this when the person turns voice following on).
+   */
+  refresh(download?: boolean): void;
   /** Stop any running test (call before presenting). */
   stop(): void;
 }
@@ -31,8 +40,53 @@ export function createVoiceCheck(getSettings: () => PrompterSettings): VoiceChec
   let offs: (() => void)[] = [];
   let availability: Availability = 'unsupported';
 
-  async function refresh(): Promise<void> {
-    const mode = getSettings().voiceEngine;
+  let downloading = false;
+
+  /** Download the model now. Returns the availability afterwards. */
+  async function download(): Promise<Availability> {
+    if (downloading) return availability;
+    downloading = true;
+    installBtn.hidden = true;
+    testBtn.disabled = true;
+    status.textContent = `${MODEL_DOWNLOAD_NOTE} Keep this tab open.`;
+    try {
+      availability = await ensureOnDeviceModel(() => {
+        status.textContent = `${MODEL_DOWNLOAD_NOTE} Keep this tab open.`;
+      });
+    } finally {
+      downloading = false;
+    }
+    paint();
+    return availability;
+  }
+
+  function paint(): void {
+    installBtn.hidden = true;
+    testBtn.disabled = false;
+    switch (availability) {
+      case 'available':
+        status.textContent = 'On-device speech is ready. Your voice stays on this computer.';
+        break;
+      case 'downloadable':
+        status.textContent =
+          'The English speech model (about 60 MB) has not been downloaded yet. Your browser may want you to start it yourself.';
+        installBtn.hidden = false;
+        break;
+      case 'downloading':
+        status.textContent = 'The English speech model is still downloading. Try again in a minute.';
+        break;
+      case 'unavailable':
+        status.textContent =
+          'On-device speech is not available in this browser (it needs Chrome or Edge 139 or newer). You can switch to cloud mode in the Voice card, which sends audio to your browser maker.';
+        testBtn.disabled = true;
+        break;
+      default:
+        break;
+    }
+  }
+
+  async function refresh(autoDownload = false): Promise<void> {
+    const s = getSettings();
     installBtn.hidden = true;
     if (!speechSupported()) {
       availability = 'unsupported';
@@ -41,42 +95,22 @@ export function createVoiceCheck(getSettings: () => PrompterSettings): VoiceChec
       return;
     }
     testBtn.disabled = false;
-    if (mode === 'cloud') {
+    if (s.voiceEngine === 'cloud') {
       status.textContent =
         'Cloud mode: your audio is sent to your browser maker’s speech service. Use on-device mode to keep it on this computer.';
       return;
     }
     status.textContent = 'Checking on-device speech…';
     availability = await onDeviceAvailability();
-    switch (availability) {
-      case 'available':
-        status.textContent = 'On-device speech is ready. Your voice stays on this computer.';
-        break;
-      case 'downloadable':
-        status.textContent = 'On-device speech needs a one-time download of the English model.';
-        installBtn.hidden = false;
-        break;
-      case 'downloading':
-        status.textContent = 'The English speech model is downloading. Try again in a minute.';
-        break;
-      case 'unavailable':
-        status.textContent =
-          'On-device speech is not available in this browser (it needs Chrome or Edge 139 or newer). You can switch to cloud mode in Settings, which sends audio to your browser maker.';
-        testBtn.disabled = true;
-        break;
-      default:
-        break;
+    // Fetch the model automatically once voice following is switched on.
+    if ((autoDownload || s.voiceFollow) && (availability === 'downloadable' || availability === 'downloading')) {
+      await download();
+      return;
     }
+    paint();
   }
 
-  installBtn.addEventListener('click', async () => {
-    installBtn.disabled = true;
-    status.textContent = 'Downloading the English speech model… this can take a minute.';
-    const ok = await installOnDevice();
-    installBtn.disabled = false;
-    if (!ok) status.textContent = 'The download did not finish. Check your connection and try again.';
-    else await refresh();
-  });
+  installBtn.addEventListener('click', () => void download());
 
   function stop(): void {
     for (const off of offs) off();
@@ -95,6 +129,9 @@ export function createVoiceCheck(getSettings: () => PrompterSettings): VoiceChec
       return;
     }
     const s = getSettings();
+    if (s.voiceEngine === 'on-device' && availability !== 'available') {
+      if ((await download()) !== 'available') return;
+    }
     session = createVoiceSession(s.voiceEngine);
     const s2 = session;
     const vad = new Vad({ stopDelayMs: s.stopDelayMs });
@@ -132,5 +169,5 @@ export function createVoiceCheck(getSettings: () => PrompterSettings): VoiceChec
   });
 
   void refresh();
-  return { el, refresh: () => void refresh(), stop };
+  return { el, refresh: (download = false) => void refresh(download), stop };
 }

@@ -40,7 +40,10 @@ export function loadSettings(): PrompterSettings {
   const raw = read(KEY.settings);
   if (!raw) return { ...DEFAULT_SETTINGS };
   try {
-    return sanitizeSettings(JSON.parse(raw));
+    const saved = JSON.parse(raw) as Record<string, unknown> | null;
+    // 600 ms was the old default (never a deliberate choice), so move those users to the faster default.
+    if (saved && saved.dwellMs === 600) delete saved.dwellMs;
+    return sanitizeSettings(saved);
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS, SETTING_LIMITS, sanitizeSettings } from '../config';
 import { PlacementEngine, panelRectForZone } from './placement';
 import { GazeScroller } from './scroll';
 import { countWords, estimateMinutes, parseInline, parseScript, sectionForSlide, slideForSection } from './script';
@@ -76,6 +77,34 @@ describe('PlacementEngine', () => {
     expect(ev).toEqual({ type: 'move', from: start, to: { col: 2, row: 2 } });
     expect(e.zone).toEqual({ col: 2, row: 2 });
     expect(e.state).toBe('reading');
+  });
+
+  it('counts the dwell from when the eyes settled, not when the fixation was noticed', () => {
+    // The fixation detector needs ~140 ms to confirm, so the first update arrives at t=140 for a
+    // fixation that began at t=0. With a 200 ms dwell the panel should move at ~200, not ~340.
+    const fast = new PlacementEngine({ dwellMs: 200, cooldownMs: 600 }, start);
+    let movedAt: number | null = null;
+    for (let t = 140; t <= 400 && movedAt === null; t += 33) {
+      const ev = fast.update({ t, fixation: farCorner, fixationStartT: 0, faceOk: true, viewport: VP, panelRect: panel });
+      if (ev) movedAt = t;
+    }
+    expect(movedAt).not.toBeNull();
+    expect(movedAt!).toBeLessThanOrEqual(240);
+
+    // Without the start time it falls back to counting from the first update.
+    const slow = new PlacementEngine({ dwellMs: 200, cooldownMs: 600 }, start);
+    let slowAt: number | null = null;
+    for (let t = 140; t <= 600 && slowAt === null; t += 33) {
+      if (step(slow, t, farCorner)) slowAt = t;
+    }
+    expect(slowAt!).toBeGreaterThanOrEqual(340);
+  });
+
+  it('uses 0.2 s as the default look-away time', () => {
+    expect(DEFAULT_SETTINGS.dwellMs).toBe(200);
+    expect(SETTING_LIMITS.dwellMs.min).toBeLessThanOrEqual(100);
+    expect(sanitizeSettings({ dwellMs: 50 }).dwellMs).toBe(SETTING_LIMITS.dwellMs.min);
+    expect(sanitizeSettings({ dwellMs: 350 }).dwellMs).toBe(350);
   });
 
   it('ignores a quick glance and cancels when you look back at the panel', () => {

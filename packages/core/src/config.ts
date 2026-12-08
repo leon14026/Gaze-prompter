@@ -12,8 +12,10 @@ export interface PrompterSettings {
   panelHeight: number;
   /** Panel background opacity, 0.3 - 1. */
   panelOpacity: number;
-  /** How long a look at a new zone must be held before the panel moves (ms). */
+  /** How long a look at a new zone must be held before the panel moves (ms), counted from when the eyes settle. */
   dwellMs: number;
+  /** After the panel moves, how long it ignores new looks elsewhere (ms). Stops it chasing your eyes. */
+  moveCooldownMs: number;
   /** Scroll the script automatically when you read near the bottom of the panel. */
   gazeScroll: boolean;
   /** Draw the estimated gaze point (debugging aid). */
@@ -39,7 +41,8 @@ export const DEFAULT_SETTINGS: PrompterSettings = {
   panelWidth: 0.38,
   panelHeight: 0.46,
   panelOpacity: 0.86,
-  dwellMs: 600,
+  dwellMs: 200,
+  moveCooldownMs: 600,
   gazeScroll: true,
   showGazeDot: false,
   showHud: true,
@@ -56,7 +59,8 @@ export const SETTING_LIMITS = {
   panelWidth: { min: 0.25, max: 0.7 },
   panelHeight: { min: 0.25, max: 0.8 },
   panelOpacity: { min: 0.3, max: 1 },
-  dwellMs: { min: 300, max: 1500 },
+  dwellMs: { min: 100, max: 1500 },
+  moveCooldownMs: { min: 200, max: 2000 },
   readingLine: { min: 0.2, max: 0.5 },
   stopDelayMs: { min: 200, max: 800 },
 } as const;
@@ -120,7 +124,6 @@ export const CALIBRATION = {
 
 /** Placement engine. */
 export const PLACEMENT = {
-  cooldownMs: 1500,
   /** Extra margin around the panel in which gaze still counts as "reading" (px). */
   panelMarginPx: 40,
   /** A candidate zone is forgotten if no fixation confirms it for this long (ms). */

@@ -4,18 +4,18 @@ An eye-tracking teleprompter for presentations. Your webcam works out where you 
 
 It runs entirely in the browser (Chrome or Edge): no install, no account, no server. Camera frames are processed on your device and never uploaded.
 
-> **Status: v0.2 early preview.** The gaze logic, slides and voice following are unit-tested, and the whole UI flow is tested end to end with *simulated* eye data and a *simulated* speech recogniser. Nothing has been tuned on a real face or with a real microphone yet. Expect to adjust the settings, and please report what you see.
+> **Status: v0.2.1 early preview.** The gaze logic, slides and voice following are unit-tested, and the whole UI flow is tested end to end with *simulated* eye data and a *simulated* speech recogniser. Nothing has been tuned on a real face or with a real microphone yet. Expect to adjust the settings, and please report what you see.
 
 ## What works
 
 - Webcam face and iris tracking (MediaPipe Face Landmarker, running locally).
 - 9-point calibration plus a 4-point accuracy check, with a visual result and a saved calibration.
-- A floating script panel that **moves to the part of the screen you look at**, but only after you hold your gaze there (default 0.6 s), and **never while you are reading inside it**.
+- A floating script panel that **moves to the part of the screen you look at**, but only after you look away from it for a moment (default **0.2 s**, adjustable from 0.1 s to 1.5 s with the *Look-away time* slider or the `[` / `]` keys while presenting), and **never while you are reading inside it**. A second slider sets the pause after each move.
 - Optional auto-scroll when you read near the bottom of the panel.
 - Paste or load a script (`.md` / `.txt`), with `## Slide N` sections, bold/italic, bullets and `[PAUSE]` `[CLICK]` `[SLOW]` cue chips.
 - Hotkeys, text size, panel size and opacity, pinning.
-- **Slides (v0.2):** load a PDF (in Google Slides: File → Download → PDF). You see the current and next slide, a timer and the clock; the audience sees only the current slide in a second window. Arrow keys or a clicker change slides, `B` blanks the audience screen, and the script jumps to each slide's `## Slide N` section.
-- **Voice following (v0.2, English):** the script follows what you say, highlights the word you are on, **scrolls only as far as you have spoken and stops when you stop**, and finds its place again if you skip ahead, ad-lib or repeat a phrase. Mishearings, numbers ("2026"), contractions and filler words are handled.
+- **Slides (v0.2):** load a PDF (in Google Slides: File → Download → PDF). You see the current and next slide, a timer and the clock; the audience sees only the current slide in a second window. Arrow keys or a clicker change slides, `B` blanks the audience screen, and the script jumps to each slide's `## Slide N` section. *Use example slides* loads a 4-slide sample deck that matches the sample script, so you can try everything without your own PDF.
+- **Voice following (v0.2, English):** the script follows what you say, highlights the word you are on, **scrolls only as far as you have spoken and stops when you stop**, and finds its place again if you skip ahead, ad-lib or repeat a phrase. Mishearings, numbers ("2026"), contractions and filler words are handled. The English speech model (about 60 MB, one time) is **downloaded automatically** when you tick *Follow my voice*; if your browser wants you to start it, a *Download the English speech model* button appears.
 
 Not yet built: Google Slides import, automatic slide changes by voice (there is a "Next slide" prompt instead), an offline speech model for browsers without on-device speech, and the portable desktop app. See [`docs/`](docs/) for the plans.
 
@@ -54,6 +54,7 @@ The camera needs `https://` or `localhost`.
 | `V` | Voice following on or off (off releases the microphone) |
 | `R` | Re-anchor voice to the line you are looking at (or the reading line) |
 | `↑` / `↓`, mouse wheel | Scroll manually |
+| `[` / `]` | Panel moves sooner / later (look-away time, 0.05 s steps) |
 | `+` / `−` | Text size |
 | `D` | Show the gaze dot (handy for checking accuracy) |
 | `H` | Show or hide the status line |
@@ -100,7 +101,7 @@ Single line breaks are kept, so you can write one sentence per line. Cue tags sh
 4. A microphone-level detector knows when you have stopped talking, so stray guesses from background noise are ignored.
 5. The panel scrolls so the word you are on sits at the reading line (a third of the way down by default). Gaze auto-scroll steps aside while voice is active.
 
-**Speech recognition is a browser feature.** *On-device* mode (Chrome or Edge 139 and later, one-time download of the English model) keeps your audio on your computer. *Cloud* mode sends audio to your browser maker (Google for Chrome, Microsoft for Edge) and is off unless you choose it. Without either, voice following is unavailable but everything else works.
+**Speech recognition is a browser feature.** *On-device* mode (Chrome or Edge 139 and later, one-time download of the English model, started for you automatically) keeps your audio on your computer. *Cloud* mode sends audio to your browser maker (Google for Chrome, Microsoft for Edge) and is off unless you choose it. Without either, voice following is unavailable but everything else works.
 
 ## Privacy
 
