@@ -11,6 +11,11 @@
 
 - [`pdfjs-dist`](https://www.npmjs.com/package/pdfjs-dist) (Apache License 2.0, Mozilla) renders the slide PDF in the browser. Its worker is bundled with the app, and its fonts, character maps and colour profiles are copied from `node_modules` into `public/pdfjs/` at dev/build time (`apps/web/scripts/copy-assets.mjs`), so nothing is fetched from another site. The PDF never leaves the browser.
 
+## fflate
+
+- **Use:** unzipping `.pptx` files in the browser to read speaker notes (`apps/web/src/slides/pptx.ts`). Only the XML parts are extracted; nothing in the file is run.
+- **Licence:** MIT. Source: https://github.com/101arrowz/fflate
+
 ## Speech recognition (browser feature)
 
 Voice following uses the browser's own Web Speech API (`SpeechRecognition`); no speech library or model ships with GazePrompter.

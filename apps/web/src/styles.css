@@ -1122,3 +1122,14 @@ summary:focus-visible {
   pointer-events: none;
   animation: calib-pulse 0.9s ease-in-out infinite;
 }
+
+.muted.small {
+  font-size: 0.88rem;
+}
+
+.notes-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

@@ -6,6 +6,8 @@ import {
   GAZE,
   SETTING_LIMITS,
   estimateMinutes,
+  includeHiddenFor,
+  notesToScript,
   parseScript,
   sectionForSlide,
   type PrompterSettings,
@@ -15,6 +17,7 @@ import { runCalibration } from './calibrate';
 import { startPresenting, type ExitReason, type PresentHandle } from './present';
 import { SAMPLE_SCRIPT } from './sample';
 import { SlideDeck } from './slides/pdf';
+import { readPptxNotes, type PptxNotes } from './slides/pptx';
 import { clearDeck, loadDeck, saveDeck } from './slides/store';
 import { SlideLink, openAudienceWindow } from './slides/sync';
 import {
@@ -78,8 +81,16 @@ export function mountApp(root: HTMLElement): void {
   const sampleBtn = h('button', { class: 'btn small ghost', type: 'button' }, 'Use sample script');
 
   // Slides
-  const pdfInput = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true });
-  const pdfLoadBtn = h('button', { class: 'btn small', type: 'button' }, 'Load slides (PDF)…');
+  const pdfInput = h('input', {
+    type: 'file',
+    accept: 'application/pdf,.pdf,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    multiple: true,
+    hidden: true,
+  });
+  const pdfLoadBtn = h('button', { class: 'btn small', type: 'button' }, 'Load slides…');
+  const notesText = h('span', null);
+  const notesUndo = h('button', { class: 'btn small ghost', type: 'button', hidden: true }, 'Undo');
+  const notesStatus = h('p', { class: 'status notes-status', 'aria-live': 'polite', hidden: true }, notesText, ' ', notesUndo);
   const pdfExampleBtn = h('button', { class: 'btn small ghost', type: 'button' }, 'Use example slides');
   const pdfRemoveBtn = h('button', { class: 'btn small ghost', type: 'button', hidden: true }, 'Remove slides');
   const pdfInfo = h('p', { class: 'muted' });
@@ -116,7 +127,7 @@ export function mountApp(root: HTMLElement): void {
     h(
       'header',
       { class: 'hero' },
-      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.3 early preview')),
+      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.4 early preview')),
       h(
         'p',
         { class: 'lede' },
@@ -154,9 +165,16 @@ export function mountApp(root: HTMLElement): void {
       h(
         'p',
         { class: 'muted' },
-        'Load your slides as a PDF (in Google Slides: File → Download → PDF). You see the current and next slide here, the audience sees the current one in a second window, and the script jumps to each slide’s part. Slides stay in this browser.',
+        'Load your slides as a PDF. You see the current and next slide here, the audience sees the current one in a second window, and the script jumps to each slide’s part. Slides stay in this browser.',
+      ),
+      h(
+        'p',
+        { class: 'muted small' },
+        h('strong', null, 'From Google Slides: '),
+        'File → Download → PDF Document for the slides, and File → Download → Microsoft PowerPoint (.pptx) for your speaker notes. Select both files together: the notes become your script, one “## Slide N” part per slide.',
       ),
       h('div', { class: 'row' }, pdfLoadBtn, pdfExampleBtn, pdfRemoveBtn, pdfInput),
+      notesStatus,
       slidesBox,
       h('div', { class: 'row' }, audBtn, audChip),
       audStatus,
@@ -446,7 +464,7 @@ export function mountApp(root: HTMLElement): void {
     pdfRemoveBtn.hidden = !has;
     slidesBox.hidden = !has;
     audBtn.disabled = !has;
-    pdfLoadBtn.textContent = has ? 'Replace slides…' : 'Load slides (PDF)…';
+    pdfLoadBtn.textContent = has ? 'Replace slides…' : 'Load slides…';
     if (!deck) {
       pdfInfo.textContent = '';
       pdfCheck.textContent = '';
@@ -526,14 +544,85 @@ export function mountApp(root: HTMLElement): void {
 
   pdfLoadBtn.addEventListener('click', () => pdfInput.click());
   pdfInput.addEventListener('change', async () => {
-    const file = pdfInput.files?.[0];
+    const files = Array.from(pdfInput.files ?? []);
     pdfInput.value = '';
-    if (!file) return;
-    if (file.size > MAX_PDF_BYTES) {
-      showNotice('That PDF is larger than 200 MB. Export it again with smaller images.');
+    if (!files.length) return;
+    const isPptx = (f: File) => /\.pptx$/i.test(f.name) || f.type.includes('presentationml');
+    const pdf = files.find((f) => !isPptx(f) && (/\.pdf$/i.test(f.name) || f.type === 'application/pdf'));
+    const pptx = files.find(isPptx);
+    if (!pdf && !pptx) {
+      showNotice('Choose a PDF of your slides and/or a PowerPoint (.pptx) file with your speaker notes.');
       return;
     }
-    await openPdf(() => file.arrayBuffer(), file.name);
+    if ([pdf, pptx].some((f) => f && f.size > MAX_PDF_BYTES)) {
+      showNotice('That file is larger than 200 MB. Export it again with smaller images.');
+      return;
+    }
+    // Read the notes first, so a broken .pptx does not leave half an import.
+    let notes: PptxNotes | null = null;
+    if (pptx) {
+      try {
+        notes = await readPptxNotes(await pptx.arrayBuffer());
+      } catch (e) {
+        showNotice(e instanceof Error ? e.message : 'Could not read that PowerPoint file.');
+        return;
+      }
+    }
+    if (pdf && !(await openPdf(() => pdf.arrayBuffer(), pdf.name))) return;
+    if (notes && pptx) importNotes(notes, pptx.name, !!pdf);
+  });
+
+  /** Replace the script with the speaker notes, one "## Slide N" part per slide. Undo puts the old script back. */
+  let scriptBeforeNotes: string | null = null;
+  function importNotes(notes: PptxNotes, fileName: string, withPdf: boolean): void {
+    const pages = deck ? deck.pageCount : null;
+    const includeHidden = includeHiddenFor(notes.slides, pages);
+    const r = notesToScript(notes.slides, { includeHidden, deckTitle: notes.title || fileName.replace(/\.pptx$/i, '') });
+    notesStatus.hidden = false;
+    if (!r.hasNotes) {
+      notesText.textContent = `${fileName} has no speaker notes, so your script was not changed.`;
+      notesStatus.className = 'status notes-status warn';
+      notesUndo.hidden = true;
+      return;
+    }
+    scriptBeforeNotes = scriptText;
+    scriptText = r.text;
+    textarea.value = scriptText;
+    saveScript(scriptText);
+    showNotice(null);
+
+    const parts = [`Your script now holds the speaker notes from ${fileName}: ${r.slides} slide${r.slides === 1 ? '' : 's'}.`];
+    if (r.withoutNotes.length) {
+      const list = r.withoutNotes.length > 6 ? `${r.withoutNotes.slice(0, 6).join(', ')}…` : r.withoutNotes.join(', ');
+      parts.push(`Slide${r.withoutNotes.length === 1 ? '' : 's'} ${list} had no notes.`);
+    }
+    const skipped = notes.slides.filter((s) => s.hidden).length;
+    if (skipped && !includeHidden) parts.push(`${skipped} skipped slide${skipped === 1 ? ' was' : 's were'} left out.`);
+    let tone = 'status notes-status';
+    if (pages !== null && pages !== r.slides) {
+      parts.push(`The PDF has ${pages} pages but the notes file has ${r.slides} slides: check they are the same deck.`);
+      tone += ' warn';
+    } else if (!withPdf && !deck) {
+      parts.push('Now load the PDF of the same slides for the pictures.');
+    }
+    notesText.textContent = parts.join(' ');
+    notesStatus.className = tone;
+    notesUndo.hidden = false;
+    refresh();
+    refreshSlides();
+  }
+
+  notesUndo.addEventListener('click', () => {
+    if (scriptBeforeNotes === null) return;
+    scriptText = scriptBeforeNotes;
+    scriptBeforeNotes = null;
+    textarea.value = scriptText;
+    saveScript(scriptText);
+    notesText.textContent = 'Your previous script is back.';
+    notesStatus.className = 'status notes-status';
+    notesUndo.hidden = true;
+    refresh();
+    refreshSlides();
   });
 
   pdfExampleBtn.addEventListener('click', async () => {

@@ -4,7 +4,7 @@ An eye-tracking teleprompter for presentations. Your webcam works out where you 
 
 It runs entirely in the browser (Chrome or Edge): no install, no account, no server. Camera frames are processed on your device and never uploaded.
 
-> **Status: v0.3 early preview.** The gaze logic, slides and voice following are unit-tested, and the whole UI flow is tested end to end with *simulated* eye data and a *simulated* speech recogniser. Nothing has been tuned on a real face or with a real microphone yet. Expect to adjust the settings, and please report what you see.
+> **Status: v0.4 early preview.** The gaze logic, slides and voice following are unit-tested, and the whole UI flow is tested end to end with *simulated* eye data and a *simulated* speech recogniser. Nothing has been tuned on a real face or with a real microphone yet. Expect to adjust the settings, and please report what you see.
 
 ## What works
 
@@ -15,11 +15,11 @@ It runs entirely in the browser (Chrome or Edge): no install, no account, no ser
 - Optional auto-scroll when you read near the bottom of the panel.
 - Paste or load a script (`.md` / `.txt`), with `## Slide N` sections, bold/italic, bullets and `[PAUSE]` `[CLICK]` `[SLOW]` cue chips.
 - Hotkeys, text size, panel size and opacity, pinning.
-- **Slides (v0.2):** load a PDF (in Google Slides: File → Download → PDF). You see the current and next slide, a timer and the clock; the audience sees only the current slide in a second window. Arrow keys or a clicker change slides, `B` blanks the audience screen, and the script jumps to each slide's `## Slide N` section. *Use example slides* loads a 4-slide sample deck that matches the sample script, so you can try everything without your own PDF.
+- **Slides (v0.2):** load a PDF (in Google Slides: File → Download → PDF). You see the current and next slide, a timer and the clock; the audience sees only the current slide in a second window. Arrow keys or a clicker change slides, `B` blanks the audience screen, and the script jumps to each slide's `## Slide N` section. **Google Slides (v0.4):** download the deck twice, *File → Download → PDF Document* and *File → Download → Microsoft PowerPoint (.pptx)*, then pick both files together under *Load slides…*. The PDF gives the slide pictures; the speaker notes become your script, one `## Slide N: Title` part per slide (bold, bullets and `[PAUSE]`-style cues in your notes are kept), so the script and the slides are linked straight away. *Undo* puts your previous script back. Skipped slides are numbered only if the PDF has a page for them, and a notes file that does not match the PDF is flagged. *Use example slides* loads a 4-slide sample deck that matches the sample script, so you can try everything without your own PDF.
 - **Voice following (v0.2, English):** the script follows what you say, highlights the word you are on, **scrolls only as far as you have spoken and stops when you stop**, and finds its place again if you skip ahead, ad-lib or repeat a phrase. Mishearings, numbers ("2026"), contractions and filler words are handled. The English speech model (about 60 MB, one time) is **downloaded automatically** when you tick *Follow my voice*; if your browser wants you to start it, a *Download the English speech model* button appears.
 - **Automatic slide changes (v0.2.2):** tick *Also change the slides as I speak* (Voice card) and the slide changes when you start the next slide's part of the script. It needs slides, voice following and `## Slide N` headings; it never changes on one doubtful word, going back needs more evidence than going forward, and a slide key you press yourself wins for 3 seconds. Press `A` while presenting to switch it on or off.
 
-Not yet built: Google Slides import, an offline speech model for browsers without on-device speech, and the portable desktop app. See [`docs/`](docs/) for the plans.
+Not yet built: one-click import straight from Google Drive (needs a Google sign-in), an offline speech model for browsers without on-device speech, and the portable desktop app. See [`docs/`](docs/) for the plans.
 
 ## Try it
 
@@ -146,6 +146,7 @@ GP_URL='http://localhost:4173/?debug' python3 apps/web/e2e/smoke.py   # gaze, ca
 python3 apps/web/e2e/slides_voice.py                                  # PDF, audience window, voice (fake recogniser)
 python3 apps/web/e2e/auto_slides.py                                   # slide changes by voice, drift from voice
 python3 apps/web/e2e/speech_model.py                                  # speech model download (stubbed recogniser)
+python3 apps/web/e2e/notes_import.py                                  # speaker notes from .pptx + PDF (needs python-pptx)
 ```
 
 The tests drive a simulated person (`apps/web/e2e/gp_sim.py`): gaze = head direction + eye direction, so head turns, drift and head pointing can be tested. They do not test real faces.
@@ -165,4 +166,4 @@ The app uses relative URLs, so it works from any sub-path.
 
 See [`docs/PLAN.md`](docs/PLAN.md) (web), [`docs/PLAN-voice.md`](docs/PLAN-voice.md) (voice following) and [`docs/PLAN-desktop.md`](docs/PLAN-desktop.md) (portable desktop app).
 
-Next up: try v0.3 tracking on real faces and tune it, then a learned gaze model (see PLAN.md §4.6), Google Slides speaker-notes import and an offline speech model fallback.
+Next up: try v0.3 tracking on real faces and tune it, then a learned gaze model (see PLAN.md §4.6), one-click Google Drive import and an offline speech model fallback.
