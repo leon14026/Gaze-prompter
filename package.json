@@ -1,0 +1,21 @@
+{
+  "name": "gaze-prompter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Eye-tracking teleprompter for presentations. The script appears where you look.",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @gazeprompter/web dev",
+    "build": "pnpm --filter @gazeprompter/web build",
+    "preview": "pnpm --filter @gazeprompter/web preview",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

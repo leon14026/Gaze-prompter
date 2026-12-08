@@ -1,0 +1,17 @@
+{
+  "name": "@gazeprompter/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared gaze + prompter logic (no DOM). Used by the web app and, later, the desktop app.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

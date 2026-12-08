@@ -1,0 +1,117 @@
+/**
+ * Tunable thresholds. Everything that needs hands-on tuning lives here.
+ */
+
+/** User-facing settings (persisted by the web app). */
+export interface PrompterSettings {
+  /** Script font size in px. */
+  fontSize: number;
+  /** Panel width as a fraction of the viewport width. */
+  panelWidth: number;
+  /** Panel height as a fraction of the viewport height. */
+  panelHeight: number;
+  /** Panel background opacity, 0.3 - 1. */
+  panelOpacity: number;
+  /** How long a look at a new zone must be held before the panel moves (ms). */
+  dwellMs: number;
+  /** Scroll the script automatically when you read near the bottom of the panel. */
+  gazeScroll: boolean;
+  /** Draw the estimated gaze point (debugging aid). */
+  showGazeDot: boolean;
+  /** Show the small status readout. */
+  showHud: boolean;
+}
+
+export const DEFAULT_SETTINGS: PrompterSettings = {
+  fontSize: 34,
+  panelWidth: 0.38,
+  panelHeight: 0.46,
+  panelOpacity: 0.86,
+  dwellMs: 600,
+  gazeScroll: true,
+  showGazeDot: false,
+  showHud: true,
+};
+
+export const SETTING_LIMITS = {
+  fontSize: { min: 18, max: 72 },
+  panelWidth: { min: 0.25, max: 0.7 },
+  panelHeight: { min: 0.25, max: 0.8 },
+  panelOpacity: { min: 0.3, max: 1 },
+  dwellMs: { min: 300, max: 1500 },
+} as const;
+
+/** Merge possibly-partial/untrusted stored settings into a valid settings object. */
+export function sanitizeSettings(input: unknown): PrompterSettings {
+  const out: PrompterSettings = { ...DEFAULT_SETTINGS };
+  if (!input || typeof input !== 'object') return out;
+  const src = input as Record<string, unknown>;
+  for (const key of Object.keys(SETTING_LIMITS) as (keyof typeof SETTING_LIMITS)[]) {
+    const v = src[key];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      const { min, max } = SETTING_LIMITS[key];
+      out[key] = Math.min(max, Math.max(min, v));
+    }
+  }
+  for (const key of ['gazeScroll', 'showGazeDot', 'showHud'] as const) {
+    if (typeof src[key] === 'boolean') out[key] = src[key] as boolean;
+  }
+  return out;
+}
+
+/** Gaze pipeline constants. */
+export const GAZE = {
+  /** One-Euro filter on the gaze point (px). Lower minCutoff = smoother but laggier. */
+  filter: { minCutoff: 0.8, beta: 0.004, dCutoff: 1.0 },
+  /** Fixation (I-DT) detector. Dispersion is a fraction of viewport width. */
+  fixation: { minDurationMs: 140, dispersionFrac: 0.05, maxWindowMs: 1500 },
+  /** Face considered lost after this long without a usable sample. */
+  faceLostMs: 400,
+  /** Blink detection thresholds. */
+  blink: { eyeOpenRatio: 0.1, blendshape: 0.55 },
+  /** Advisory distance thresholds (inter-ocular distance / image width). */
+  distance: { tooFar: 0.11, tooClose: 0.4 },
+} as const;
+
+/** Calibration protocol. */
+export const CALIBRATION = {
+  /** 3x3 grid, as fractions of the viewport. Snake order keeps eye travel short. */
+  gridMargin: 0.1,
+  /** Validation points, deliberately off the training grid. */
+  validationPoints: [
+    [0.25, 0.25],
+    [0.75, 0.25],
+    [0.25, 0.75],
+    [0.75, 0.75],
+  ] as [number, number][],
+  /** Time spent collecting at each point, and how much of the start to ignore. */
+  collectMs: 1400,
+  discardMs: 450,
+  /** Minimum usable samples at a point, or it is repeated. */
+  minSamples: 10,
+  /** Error (as % of viewport width) thresholds for the accuracy rating. */
+  goodPct: 7,
+  okPct: 12,
+} as const;
+
+/** Placement engine. */
+export const PLACEMENT = {
+  cooldownMs: 1500,
+  /** Extra margin around the panel in which gaze still counts as "reading" (px). */
+  panelMarginPx: 40,
+  /** A candidate zone is forgotten if no fixation confirms it for this long (ms). */
+  candidateStaleMs: 450,
+  /** Gap kept between the panel and the viewport edge (px). */
+  edgeGapPx: 16,
+} as const;
+
+/** Gaze-driven scrolling. */
+export const SCROLL = {
+  /** Reading below this fraction of the panel height starts a scroll. */
+  triggerFraction: 0.68,
+  /** ...if held this long (ms). */
+  holdMs: 450,
+  /** The line you were reading is brought to this fraction of the panel. */
+  targetFraction: 0.3,
+  cooldownMs: 800,
+} as const;
