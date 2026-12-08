@@ -1,6 +1,6 @@
 # GazePrompter — Project Plan
 
-> **Status (v0.2):** Phases 1, 2 and 3 are built (gaze tracking, calibration, script panel, zone placement; PDF slides, presenter view, audience window synced over BroadcastChannel, clicker keys, script jumping to each slide's section), plus gaze auto-scroll, hotkeys, saved calibration and settings from Phase 4, and voice following (see PLAN-voice.md). Automatic slide changes by voice are built (v0.2.2, opt-in toggle). Not yet built: Google Slides import (speaker notes, direct slide images). The code layout differs slightly from §10: the repo uses `packages/core` and `apps/web` as described there, but `calibrate.ts`, `present.ts` and `app.ts` are flat files under `apps/web/src/`.
+> **Status (v0.2):** Phases 1, 2 and 3 are built (gaze tracking, calibration, script panel, zone placement; PDF slides, presenter view, audience window synced over BroadcastChannel, clicker keys, script jumping to each slide's section), plus gaze auto-scroll, hotkeys, saved calibration and settings from Phase 4, and voice following (see PLAN-voice.md). Automatic slide changes by voice are built (v0.2.2, opt-in toggle). Tracking accuracy work from §4.6 steps 1–4 is built (v0.3); step 5, the learned gaze model, is planned. Not yet built: Google Slides import (speaker notes, direct slide images). The code layout differs slightly from §10: the repo uses `packages/core` and `apps/web` as described there, but `calibrate.ts`, `present.ts` and `app.ts` are flat files under `apps/web/src/`.
 
 A browser-based teleprompter for presentations. A webcam tracks where you're looking on your laptop screen, and your script appears in that spot. Nothing to install: open a link in Chrome or Edge, load your slides and script, calibrate, and present.
 
@@ -31,7 +31,7 @@ A browser-based teleprompter for presentations. A webcam tracks where you're loo
 1. **Open the site** in Chrome or Edge and allow camera access.
 2. **Load slides** as a PDF. Export from PowerPoint or Google Slides with File → Save as / Download → PDF.
 3. **Load or paste the script** (Markdown; see §7). `## Slide N` headings tie sections to slides.
-4. **Calibrate**: look at 9 dots, then a 4-dot accuracy check. Takes about 30 seconds.
+4. **Calibrate**: follow a moving dot, point your nose at 5 dots, then a 9-dot accuracy check. About 40 seconds, one click.
 5. **Click Present**. The app opens a full-screen audience window on the projector and switches the laptop to presenter view.
 6. **Present.** Slides advance with a clicker or arrow keys. The script jumps to the matching section and follows your gaze.
 
@@ -84,6 +84,8 @@ UI framework: start with vanilla TS plus a few small modules. Revisit (Preact or
 - **Blink and quality flag:** eye aspect ratio. Drop frames during blinks or when the face isn't found.
 
 ### 4.3 Calibration
+> Superseded in v0.3 by follow-the-dot, nose pointing and a 9-dot check (see §4.6). The original plan is kept below for reference.
+
 - **9-point grid** (3×3, 10% margins). Each dot shows for about 1.2 s; discard the first 400 ms (eye travel) and average the rest.
 - **Model:** 2nd-order polynomial ridge regression from features to `(x, y)` screen pixels, fitted separately for x and y. Small, fast, solved in closed form in the browser.
 - **Validation:** 4 extra dots. Report mean error in px and as a % of screen width. If the error is above about 12% of width, prompt a redo.
@@ -98,6 +100,36 @@ UI framework: start with vanilla TS plus a few small modules. Revisit (Preact or
 
 ### 4.5 Expected accuracy
 A webcam typically gets about 100–200 px error on a laptop screen, which is worse with glasses, backlight or low light. The design therefore snaps to **zones**, never single pixels.
+
+### 4.6 Improving accuracy (v0.3 and later)
+
+First real-world use (Dec 2026): calibration error around 15% of screen width, and the panel would get **stuck in the wrong place** or **never reach some edges**. It was not twitchy. Each zone is a third of the screen, so 15% is half a zone: near any boundary the app guesses.
+
+Likely causes, found in the v0.2 code:
+- Calibration was done with the head still, so head pose and position barely varied. When the head moved later, the model read that as a large eye movement, and everything shifted. That is "stuck in the wrong place".
+- Ridge regression shrinks predictions towards the middle of the screen, and the old dots were 10% in from the edges. That is "never reaches the edges".
+- After a posture change the whole estimate is offset, and there was no way to fix that short of recalibrating.
+
+**Built in v0.3:**
+1. **Drift correction while presenting** (`packages/core/src/gaze/drift.ts`): a small offset added to every estimate.
+   - `G`: look at a dot in the panel for a second; the offset is set from where the estimate was.
+   - Clicking a word in the panel: you look at what you click (strong correction).
+   - Voice following: the word being said is where you are reading (slow correction, about 2% of the error per frame). Only used when the gaze is already within about 12% of the screen width of the word, so talking while looking at the audience or the slides does not drag the estimate onto the panel.
+   - Reading in the panel without voice: estimates just outside the text are pulled back in (weak).
+2. **Head pose handled properly:** a *Point your nose at 5 dots* calibration step moves the head while you look at known places, so the model learns that head movement is not eye movement. Head features have generous minimum spreads so a small head change is never read as a huge one. Each eye is weighted by how clearly it is seen (a turned-away or half-closed eye counts less), and face size is a feature (leaning in or out). **Head pointing** mode (Settings → *Move the panel with* → *My head*) uses a small model from head pose alone, fitted on the nose-pointing samples; eye-only movement then does not move the panel. Gaze auto-scroll is off in head mode.
+3. **Better calibration** (`packages/core/src/gaze/pursuit.ts`, `apps/web/src/calibrate.ts`): a dot glides around the screen to 5% from every edge (about 15 s, hundreds of samples instead of 9 dots × 1 s). The delay between dot and eyes is estimated, catch-up jumps and the start of each leg are dropped, outliers are removed after a first fit and the model is refitted. Cross-validation leaves out one stretch of the path at a time.
+4. **Edges reachable:** after fitting, a per-axis monotonic "stretch" maps predictions back onto the targets, undoing the pull towards the middle.
+   - Not built on purpose: making it harder to leave a zone (hysteresis) and fewer, bigger zones. Those fight twitchiness, which was not the problem, and hysteresis would make "stuck" worse.
+5. **Accuracy screen:** the check uses the middle of each of the 9 areas. It shows per area how often the right area was recognised, the left–right and up–down error separately, and advice for whichever direction is worse.
+
+Simulated result (unit test with a head+eye model, not a real person): after about 4° of head turn, the old calibration's error was 7.3% of screen width and the new one's 1.0%. Real numbers need testing on real faces.
+
+**Planned: learned gaze model (step 5, later).**
+- Replace or complement the hand-made eye features with a small neural network that reads eye-region crops (and head pose) and outputs a gaze direction; the existing calibration then maps that direction to the screen. Appearance-based models cope better with lighting, glasses and head movement than iris-landmark geometry.
+- Candidates to evaluate: L2CS-Net, models trained on ETH-XGaze / GazeCapture / MPIIFaceGaze, or a WebGazer-style ridge regression on eye-patch pixels as a cheap baseline. Check each model's **licence** (several datasets are research-only) before shipping weights.
+- Runtime: ONNX Runtime Web or TensorFlow.js with WebGPU/WebGL, eye crops from the MediaPipe landmarks, about 5–10 ms per frame on a laptop GPU budget; fall back to the current model on slow machines.
+- Personal fine-tuning: use the calibration samples (and the drift-correction observations) to fine-tune the last layer per user, in the browser.
+- Success measure: on real faces, error under 7% of width and the right area recognised over 90% of the time, including after head movement.
 
 ---
 

@@ -4,12 +4,13 @@ An eye-tracking teleprompter for presentations. Your webcam works out where you 
 
 It runs entirely in the browser (Chrome or Edge): no install, no account, no server. Camera frames are processed on your device and never uploaded.
 
-> **Status: v0.2.2 early preview.** The gaze logic, slides and voice following are unit-tested, and the whole UI flow is tested end to end with *simulated* eye data and a *simulated* speech recogniser. Nothing has been tuned on a real face or with a real microphone yet. Expect to adjust the settings, and please report what you see.
+> **Status: v0.3 early preview.** The gaze logic, slides and voice following are unit-tested, and the whole UI flow is tested end to end with *simulated* eye data and a *simulated* speech recogniser. Nothing has been tuned on a real face or with a real microphone yet. Expect to adjust the settings, and please report what you see.
 
 ## What works
 
 - Webcam face and iris tracking (MediaPipe Face Landmarker, running locally).
-- 9-point calibration plus a 4-point accuracy check, with a visual result and a saved calibration.
+- **Calibration (v0.3):** follow a moving dot (out to the screen edges), point your nose at 5 dots (so head movement is learned, not mistaken for looking elsewhere), then a 9-dot accuracy check. The result shows how often each of the 9 areas was recognised and splits the error into left–right and up–down. One click, about 40 seconds.
+- **Staying accurate while you present (v0.3):** press `G` and look at the dot to re-centre in a second; clicking a word and reading aloud (with voice following) also correct drift in the background. Optional head pointing: Settings → *Move the panel with* → *My head*.
 - A floating script panel that **moves to the part of the screen you look at**, but only after you look away from it for a moment (default **0.2 s**, adjustable from 0.1 s to 1.5 s with the *Look-away time* slider or the `[` / `]` keys while presenting), and **never while you are reading inside it**. A second slider sets the pause after each move.
 - Optional auto-scroll when you read near the bottom of the panel.
 - Paste or load a script (`.md` / `.txt`), with `## Slide N` sections, bold/italic, bullets and `[PAUSE]` `[CLICK]` `[SLOW]` cue chips.
@@ -60,6 +61,7 @@ The camera needs `https://` or `localhost`.
 | `+` / `−` | Text size |
 | `D` | Show the gaze dot (handy for checking accuracy) |
 | `H` | Show or hide the status line |
+| `G` | Re-centre gaze: look at the dot in the panel (or point your nose at it in head mode) |
 | `C` | Recalibrate |
 | `Esc` | Exit |
 
@@ -83,17 +85,20 @@ Single line breaks are kept, so you can write one sentence per line. Cue tags sh
 - Light on your face (a window or lamp in front of you), not behind you.
 - Camera at about eye level, 50 to 60 cm away, whole face in view.
 - Sit where you will actually present, and calibrate there. Recalibrate if you move your seat or switch monitors.
-- Keep your head fairly still while calibrating.
+- During *Follow the dot*, keep your head fairly still; during *Point your nose*, turn your head properly.
+- If the panel drifts to the wrong place after you shift in your seat, press `G` and look at the dot instead of recalibrating.
+- If eye tracking stays unreliable (glasses glare, dim room), try head pointing: Settings → *Move the panel with* → *My head*.
 - For voice: use a headset or a mic close to your mouth, and avoid speakers playing loudly nearby. If it loses your place the badge turns amber; press `R` or click a word in the panel.
 - Webcam gaze is coarse (expect roughly 100 to 200 px of error), which is why the panel snaps between 9 zones instead of following your eyes pixel by pixel.
 
 ## How it works
 
 1. MediaPipe gives 478 face landmarks, blendshapes and head pose each frame.
-2. From these we compute eye features: iris position relative to the eye corners and lids, blendshape gaze, head angles and face position.
-3. Calibration fits a ridge regression from those features to screen coordinates. Linear and quadratic variants and several regularisation strengths are compared by leave-one-point-out error and the best is kept.
-4. A One-Euro filter smooths the gaze point and an I-DT detector turns it into *fixations* (steady looks). Only fixations drive the panel.
-5. A small state machine decides which of the 3×3 cells the panel sits in: locked while you read inside it, moves after a sustained look elsewhere, cooldown after each move, frozen if your face is lost or the panel is pinned.
+2. From these we compute eye features: iris position relative to the eye corners and lids (each eye weighted by how clearly it is seen), blendshape gaze, head angles, face position and face size.
+3. Calibration fits a ridge regression from those features to screen coordinates, using the moving-dot samples (with the dot-to-eye delay estimated and catch-up jumps removed) and the nose-pointing samples. Linear and quadratic variants and several regularisation strengths are compared by leave-one-group-out error, outliers are dropped and the model refitted, and a per-axis stretch undoes the regression's pull towards the middle of the screen so the edge areas stay reachable. A separate small model maps head pose alone to the screen for head pointing.
+4. While presenting, a small offset corrects drift: from `G` (re-centre), from words you click, and slowly from the word you are saying, but only when your gaze is already near it.
+5. A One-Euro filter smooths the gaze point and an I-DT detector turns it into *fixations* (steady looks). Only fixations drive the panel.
+6. A small state machine decides which of the 3×3 cells the panel sits in: locked while you read inside it, moves after a sustained look elsewhere, cooldown after each move, frozen if your face is lost or the panel is pinned.
 
 ## Voice following
 
@@ -139,7 +144,11 @@ pnpm build
 pnpm --filter @gazeprompter/web preview --port 4173 &
 GP_URL='http://localhost:4173/?debug' python3 apps/web/e2e/smoke.py   # gaze, calibration, presenting
 python3 apps/web/e2e/slides_voice.py                                  # PDF, audience window, voice (fake recogniser)
+python3 apps/web/e2e/auto_slides.py                                   # slide changes by voice, drift from voice
+python3 apps/web/e2e/speech_model.py                                  # speech model download (stubbed recogniser)
 ```
+
+The tests drive a simulated person (`apps/web/e2e/gp_sim.py`): gaze = head direction + eye direction, so head turns, drift and head pointing can be tested. They do not test real faces.
 
 `?debug&fakevoice` swaps the real speech recogniser and microphone for ones a test drives by hand (`window.__gp.fake`).
 
@@ -156,4 +165,4 @@ The app uses relative URLs, so it works from any sub-path.
 
 See [`docs/PLAN.md`](docs/PLAN.md) (web), [`docs/PLAN-voice.md`](docs/PLAN-voice.md) (voice following) and [`docs/PLAN-desktop.md`](docs/PLAN-desktop.md) (portable desktop app).
 
-Next up: try it on real faces and microphones and tune the thresholds, then Google Slides speaker-notes import, an offline speech model fallback, and optional voice-triggered slide changes.
+Next up: try v0.3 tracking on real faces and tune it, then a learned gaze model (see PLAN.md §4.6), Google Slides speaker-notes import and an offline speech model fallback.

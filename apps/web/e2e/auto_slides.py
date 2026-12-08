@@ -11,6 +11,7 @@ slides_voice.py or smoke.py once first).
     python3 apps/web/e2e/auto_slides.py
 """
 import os
+import re
 import sys
 import time
 
@@ -24,16 +25,8 @@ os.makedirs(SHOTS, exist_ok=True)
 W, H = 1280, 720
 logs, results, external = [], [], []
 
-SYNTH = """
-window.__vg = {x: 0.5, y: 0.5, on: false};
-const n = (s) => (Math.random() - 0.5) * s;
-window.__synth = (tx, ty) => { const dx = tx - 0.5, dy = ty - 0.5;
-  return [0.3*dx + 0.02*dy + 0.08*dx*dx + n(0.004), 0.2*dy - 0.01*dx + n(0.004), 0.5 + 0.35*dy + n(0.02),
-          0.5*dx + n(0.03), -0.4*dy + n(0.03), 0.05*dx + n(0.01), 0.04*dy + n(0.01), 0.5 + n(0.003), 0.45 + n(0.003)]; };
-setInterval(() => { if (!window.__vg.on) return;
-  window.__gp.tracker.inject({t: performance.now(), status: 'ok', features: window.__synth(window.__vg.x, window.__vg.y),
-                              interOcular: 0.2, marks: null}); }, 33);
-"""
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gp_sim import SIM as SYNTH, run_calibration  # noqa: E402
 LEVELS = """
 window.__lv = {db: -75};
 setInterval(() => window.__gp.fake.level(window.__lv.db), 20);
@@ -206,6 +199,36 @@ def main():
         ok = wait_until(lambda: slide(page) == 'Slide 2 of 4', 3)
         check('actually going back to an earlier part does', bool(ok), slide(page))
         page.screenshot(path=f'{SHOTS}/31-auto-slides-presenting.png')
+
+        # ---- v0.3: the word you are saying corrects a drifting gaze estimate ----
+        page.keyboard.press('a')  # keep the slides still for this part
+        page.evaluate("""() => {
+          window.__vg.dx = 0.08;
+          window.__follow = setInterval(() => {
+            const w = document.querySelector('.script .w.now');
+            if (!w) return;
+            const r = w.getBoundingClientRect();
+            window.__vg.x = (r.x + r.width / 2) / innerWidth;
+            window.__vg.y = (r.y + r.height / 2) / innerHeight;
+          }, 30);
+        }""")
+        # A pause, then speech: the level meter needs to hear the voice rise above the room.
+        page.evaluate('window.__lv.db = -75')
+        time.sleep(1.0)
+        page.evaluate('window.__lv.db = -30')
+        before = page.inner_text('.hud')
+        # Speak at a natural pace (about 4 words a second) so the eyes settle on each word.
+        for words in (S3, S4):
+            for k in range(1, len(words) + 1):
+                say(page, words[:k], k == len(words))
+                time.sleep(0.25)
+        hud = page.inner_text('.hud')
+        m = re.search(r'drift fix (-?\d+)%', hud)
+        m0 = re.search(r'drift fix (-?\d+)%', before)
+        x0 = int(m0.group(1)) if m0 else 0
+        check('reading aloud corrects a drifting gaze estimate', m is not None and int(m.group(1)) <= x0 - 3, f'{before} -> {hud}')
+        page.evaluate('clearInterval(window.__follow); window.__vg.dx = 0')
+        page.keyboard.press('a')
 
         # ---- voice off: nothing changes ----
         page.keyboard.press('v')

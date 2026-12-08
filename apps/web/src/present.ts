@@ -4,8 +4,11 @@
  * optionally, scrolls the script as you read.
  */
 import {
+  DRIFT,
   GAZE,
+  PLACEMENT,
   AutoSlide,
+  DriftCorrector,
   FixationDetector,
   GazeScroller,
   OneEuro2D,
@@ -15,6 +18,9 @@ import {
   clamp,
   panelRectForZone,
   predict,
+  predictHead,
+  inflateRect,
+  pointInRect,
   sectionForSlide,
   zoneCell,
   zoneName,
@@ -72,8 +78,8 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     { class: 'help' },
     h('strong', null, 'Look at another area for a moment and the script follows. '),
     o.deck
-      ? '→/←: next/previous slide · B: blank audience screen · V: voice on/off · A: slides change by voice · R: re-anchor voice · Space: pause gaze scroll · P: pin · ↑/↓: scroll · +/−: text size · [ ]: panel speed · C: recalibrate · Esc: exit'
-      : 'Space: pause auto-scroll · P: pin · ←/→: sections · ↑/↓: scroll · V: voice on/off · R: re-anchor voice · +/−: text size · [ ]: panel speed · D: gaze dot · H: status · C: recalibrate · Esc: exit',
+      ? '→/←: next/previous slide · B: blank audience screen · V: voice on/off · A: slides change by voice · R: re-anchor voice · G: re-centre gaze · Space: pause gaze scroll · P: pin · ↑/↓: scroll · +/−: text size · [ ]: panel speed · C: recalibrate · Esc: exit'
+      : 'Space: pause auto-scroll · P: pin · ←/→: sections · ↑/↓: scroll · V: voice on/off · R: re-anchor voice · G: re-centre gaze · +/−: text size · [ ]: panel speed · D: gaze dot · H: status · C: recalibrate · Esc: exit',
   );
   const grid = h('div', { class: 'grid-lines' });
   // Help text first so the panel is always drawn over it.
@@ -127,6 +133,15 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
   let voiceStatus: FollowerStatus | null = null;
   let lastVoiceSection: number | null = null;
   let lastVoiceToken = -1;
+  let lastVoiceMoveAt = -Infinity;
+
+  /* Tracking corrections (v0.3) */
+  const drift = new DriftCorrector(window.innerWidth / window.innerHeight);
+  /** Point with the head instead of the eyes (needs a calibration that includes the nose-pointing step). */
+  const headMode = settings.pointer === 'head' && model.head !== null;
+  let recenter: { target: [number, number]; from: number; until: number; seen: [number, number][]; done: (ok: boolean) => void } | null = null;
+  let lastMoveAt = -Infinity;
+  const recenterDot = h('div', { class: 'recenter-dot', hidden: true });
 
   /* ---------- Layout ---------- */
   function applySettingsToDom(): void {
@@ -136,7 +151,8 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     gazeDot.style.display = settings.showGazeDot ? '' : 'none';
     hud.style.display = settings.showHud ? '' : 'none';
     placement.setOptions({ dwellMs: settings.dwellMs, cooldownMs: settings.moveCooldownMs });
-    scroller.enabled = settings.gazeScroll && !voiceDrives();
+    // With head pointing the estimate says where your head points, not which line you read.
+    scroller.enabled = settings.gazeScroll && !voiceDrives() && !headMode;
   }
 
   /** While the voice is being followed, it (not the eyes) moves the script. */
@@ -191,12 +207,15 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     const H = window.innerHeight;
 
     if (f.status === 'ok' && f.features) {
-      const [nx, ny] = predict(model, f.features);
+      const raw = (headMode ? predictHead(model, f.features) : null) ?? predict(model, f.features);
+      const [nx, ny] = drift.apply(raw);
+      if (recenter && f.t >= recenter.from && f.t <= recenter.until) recenter.seen.push([nx, ny]);
       const [sx, sy] = filter.filter(clamp(nx, -0.1, 1.1) * W, clamp(ny, -0.1, 1.1) * H, f.t);
       gaze = { x: sx, y: sy };
       fixation = detector.update(f.t, sx, sy);
       lastGoodT = f.t;
       faceOk = true;
+      learnDrift(f.t, W, H);
     } else if (f.status === 'blink') {
       // Face is there, eyes are shut: keep what we had, feed nothing.
       lastGoodT = f.t;
@@ -219,9 +238,11 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
       panelRect,
     });
     if (ev) {
+      lastMoveAt = f.t;
       layout(true);
       scroller.reset();
     }
+    if (recenter && f.t > recenter.until) finishRecenter();
 
     const d = scroller.update(f.t, fixation, panelRect);
     if (d) scrollBy(d);
@@ -251,9 +272,87 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
         h('span', { class: `dot ${faceOk ? 'ok' : 'bad'}` }),
         `${faceOk ? 'tracking' : 'no face'} · ${tracker.fps} fps · zone ${zoneName(placement.zone)} · ${
           placement.pinned ? 'pinned' : 'following'
-        } · scroll ${voiceDrives() ? 'by voice' : scroller.enabled ? 'by gaze' : 'paused'}`,
+        } · scroll ${voiceDrives() ? 'by voice' : scroller.enabled ? 'by gaze' : 'paused'} · ${headMode ? 'head' : 'eyes'}${
+          Math.round(drift.offset[0] * 100) || Math.round(drift.offset[1] * 100)
+            ? ` · drift fix ${Math.round(drift.offset[0] * 100)}%, ${Math.round(drift.offset[1] * 100)}%`
+            : ''
+        }`,
       );
     }
+  }
+
+  /* ---------- Drift correction ---------- */
+  /**
+   * Whenever we can tell where you are looking, nudge the correction towards it:
+   *  - the word you are saying (voice following), and
+   *  - without voice, reading inside the panel (only pulls estimates from just outside the text back in).
+   * Head pointing has no such clue (your eyes read while your head stays put), so only G re-centres it.
+   */
+  function learnDrift(t: number, W: number, H: number): void {
+    if (headMode || !fixation || recenter || placement.pinned) return;
+    const seen: [number, number] = [fixation.x / W, fixation.y / H];
+    const now = performance.now();
+    if (voiceOn && voiceStatus?.engine === 'listening' && voiceStatus.vad === 'speaking' && !voiceStatus.lost && now - lastVoiceMoveAt < 1500) {
+      const id = follower?.currentWord ?? -1;
+      const el = id >= 0 ? wordEls[id] : null;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.height === 0 || !pointInRect({ x: r.x + r.width / 2, y: r.y + r.height / 2 }, panelRect)) return;
+      // Only when you seem to be reading (gaze near the word): talking to the audience teaches nothing.
+      drift.observe(seen, [(r.x + r.width / 2) / W, (r.y + r.height / 2) / H], DRIFT.voiceWeight, DRIFT.voiceMaxResidual);
+      return;
+    }
+    if (t - lastMoveAt < 1200 || placement.state !== 'reading') return;
+    if (!pointInRect(fixation, inflateRect(panelRect, PLACEMENT.panelMarginPx))) return;
+    const inset = 0.08;
+    const inner = {
+      x: panelRect.x + panelRect.w * inset,
+      y: panelRect.y + panelRect.h * inset,
+      w: panelRect.w * (1 - 2 * inset),
+      h: panelRect.h * (1 - 2 * inset),
+    };
+    const tx = clamp(fixation.x, inner.x, inner.x + inner.w);
+    const ty = clamp(fixation.y, inner.y, inner.y + inner.h);
+    if (tx !== fixation.x || ty !== fixation.y) drift.observe(seen, [tx / W, ty / H], DRIFT.readWeight);
+  }
+
+  /** G: look at (or point your nose at) a dot in the middle of the panel to re-centre. */
+  function startRecenter(): void {
+    if (recenter) return;
+    if (!faceOk) {
+      showToast('Face the camera first, then press G.');
+      return;
+    }
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const cx = panelRect.x + panelRect.w / 2;
+    const cy = panelRect.y + panelRect.h / 2;
+    recenterDot.style.left = `${cx}px`;
+    recenterDot.style.top = `${cy}px`;
+    recenterDot.hidden = false;
+    const t = performance.now();
+    recenter = {
+      target: [cx / W, cy / H],
+      from: t + DRIFT.recenterWaitMs,
+      until: t + DRIFT.recenterWaitMs + DRIFT.recenterCollectMs,
+      seen: [],
+      done: (ok) => showToast(ok ? 'Gaze re-centred' : "Couldn't re-centre: keep looking at the dot and try G again.", ok ? 1600 : 3500),
+    };
+    showToast(headMode ? 'Point your nose at the dot…' : 'Look at the dot…', DRIFT.recenterWaitMs + DRIFT.recenterCollectMs);
+  }
+
+  function finishRecenter(): void {
+    const r = recenter;
+    if (!r) return;
+    recenter = null;
+    recenterDot.hidden = true;
+    // `seen` already includes the current correction, so the snap adds to it.
+    const ok = drift.snap(r.seen, r.target);
+    if (ok) {
+      filter.reset();
+      detector.reset();
+    }
+    r.done(ok);
   }
 
   /* ---------- Smooth scrolling ---------- */
@@ -349,6 +448,7 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     if (el) placeAt(offsetInContent(el));
     lastVoiceSection = e.section;
     lastVoiceToken = e.tokenPos;
+    lastVoiceMoveAt = performance.now();
     updateNextChip();
     considerAutoSlide();
   }
@@ -545,6 +645,10 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
 
   function onContentClick(e: MouseEvent): void {
     const el = (e.target as HTMLElement | null)?.closest?.('.w');
+    // You look at what you click: a free correction for the eye estimate.
+    if (el && gaze && faceOk && !headMode) {
+      drift.observe([gaze.x / window.innerWidth, gaze.y / window.innerHeight], [e.clientX / window.innerWidth, e.clientY / window.innerHeight], DRIFT.clickWeight);
+    }
     if (!el || !follower || !voiceOn) return;
     const id = wordEls.indexOf(el as HTMLElement);
     if (id >= 0) follower.moveToWord(id);
@@ -636,6 +740,10 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
       case 'C':
         o.onExit('recalibrate');
         break;
+      case 'g':
+      case 'G':
+        startRecenter();
+        break;
       case 'Escape':
         o.onExit('user');
         break;
@@ -705,6 +813,7 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
   }
 
   function onResize(): void {
+    drift.setAspect(window.innerWidth / window.innerHeight);
     layout(false);
   }
 
@@ -716,6 +825,10 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
   applySettingsToDom();
   updateBadge();
   layout(false);
+  root.appendChild(recenterDot);
+  if (settings.pointer === 'head' && !model.head) {
+    showToast('Head pointing needs a new calibration (press C). Using your eyes for now.', 5000);
+  }
   // A frame to let the browser measure the content before the first clamp.
   requestAnimationFrame(() => {
     clampScroll();

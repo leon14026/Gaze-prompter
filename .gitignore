@@ -8,3 +8,4 @@ dist/
 apps/web/public/mediapipe/
 apps/web/public/pdfjs/
 apps/web/e2e-shots/
+__pycache__/

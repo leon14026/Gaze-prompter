@@ -66,7 +66,7 @@ describe('calibration', () => {
     expect(m.meanErrorPctWidth).toBeLessThan(3);
     expect(m.zoneAccuracy).toBeGreaterThan(0.9);
     expect(m.rating).toBe('good');
-    expect(m.perPoint).toHaveLength(4);
+    expect(m.perPoint).toHaveLength(9);
   });
 
   it('predict() recovers the targets it was trained on', () => {
@@ -136,5 +136,10 @@ describe('calibration', () => {
     expect(isValidModel(null)).toBe(false);
     expect(isValidModel({})).toBe(false);
     expect(isValidModel({ version: 1, design: 'linear', mean: [], std: [], wx: [], wy: [], aspect: 1 })).toBe(false);
+    // A real version-1 model from v0.2 has no stretch and 9 features: it must be redone.
+    const rand = mulberry32(8);
+    const v2 = fitCalibration(collect(calibrationGrid(), 20, rand), { aspect: ASPECT });
+    expect(isValidModel({ ...v2, version: 1 })).toBe(false);
+    expect(isValidModel({ ...v2, stretch: undefined })).toBe(false);
   });
 });

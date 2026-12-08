@@ -42,7 +42,7 @@ export const LANDMARK = {
 } as const;
 
 /** Order of the feature vector. */
-export const FEATURE_NAMES = ['ex', 'ey', 'vr', 'bx', 'by', 'yaw', 'pitch', 'fx', 'fy'] as const;
+export const FEATURE_NAMES = ['ex', 'ey', 'vr', 'bx', 'by', 'yaw', 'pitch', 'fx', 'fy', 'scale'] as const;
 export const FEATURE_COUNT = FEATURE_NAMES.length;
 
 /** Index of each feature in the vector. */
@@ -62,10 +62,14 @@ export const F = {
   /** Nose-bridge position in the camera image (normalised). */
   FX: 7,
   FY: 8,
+  /** Face size in the image (eye-corner distance / image width): grows as you lean in. */
+  SCALE: 9,
 } as const;
 
 /** Smallest meaningful variation per feature; stops calibration amplifying pure noise. */
-export const FEATURE_MIN_STD: readonly number[] = [0.005, 0.005, 0.02, 0.02, 0.02, 0.01, 0.01, 0.005, 0.005];
+// Head pose and position get generous floors: if calibration saw them barely change, a small change later
+// must not be read as a big one. Face size barely changes in calibration, so its floor is the largest.
+export const FEATURE_MIN_STD: readonly number[] = [0.005, 0.005, 0.02, 0.02, 0.02, 0.03, 0.03, 0.02, 0.02, 0.03];
 
 export type FeatureStatus = 'ok' | 'no-face' | 'blink' | 'bad-geometry';
 
@@ -114,6 +118,8 @@ interface EyeFeat {
   ey: number;
   vr: number;
   open: number;
+  /** Eye width in px: shrinks for the far eye when the head turns. */
+  width: number;
 }
 
 function eyeFeatures(lm: ArrayLike<Landmark>, W: number, H: number, s: EyeSpec): EyeFeat | null {
@@ -148,7 +154,7 @@ function eyeFeatures(lm: ArrayLike<Landmark>, W: number, H: number, s: EyeSpec):
   const open = opening / w;
   const vr = open > 0.02 ? (viris - vu) / opening : 0.5;
 
-  return { ex, ey: viris / w, vr, open };
+  return { ex, ey: viris / w, vr, open, width: w };
 }
 
 /** Facing direction from the 4x4 transform: yaw/pitch in radians. */
@@ -215,16 +221,23 @@ export function extractFeatures(frame: FaceFrame, options: Partial<FeatureOption
   const [yaw, pitch] = headAngles(frame.matrix);
   const nose = lm[LANDMARK.NOSE_BRIDGE];
 
+  // Trust each eye by how well it is seen: a narrower (turned-away) or half-closed eye counts for less.
+  const trust = (e: EyeFeat) => e.width * Math.min(1, Math.max(0.2, e.open / 0.25));
+  const wr = trust(right);
+  const wl = trust(left);
+  const mix = (a: number, b: number) => (a * wr + b * wl) / (wr + wl);
+
   const features = [
-    (right.ex + left.ex) / 2,
-    (right.ey + left.ey) / 2,
-    (right.vr + left.vr) / 2,
+    mix(right.ex, left.ex),
+    mix(right.ey, left.ey),
+    mix(right.vr, left.vr),
     bx,
     by,
     yaw,
     pitch,
     nose.x,
     nose.y,
+    interOcular,
   ];
 
   if (features.some((v) => !Number.isFinite(v))) return empty('bad-geometry', interOcular, eyeOpen);

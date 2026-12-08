@@ -57,6 +57,9 @@ export interface StoredCalibration {
   model: CalibrationModel;
   viewport: { w: number; h: number };
   meanErrorPctWidth: number;
+  /** Left-right (% of width) and up-down (% of height) error; missing in older saves. */
+  meanErrXPct?: number;
+  meanErrYPct?: number;
   zoneAccuracy: number;
   rating: 'good' | 'ok' | 'poor';
   savedAt: number;
@@ -72,6 +75,12 @@ export function loadCalibration(): StoredCalibration | null {
   } catch {
     return null;
   }
+}
+
+/** True when a calibration from an older version is saved (it can no longer be used). */
+export function hasOutdatedCalibration(): boolean {
+  const raw = read(KEY.calibration);
+  return raw !== null && raw !== '' && loadCalibration() === null;
 }
 
 export function saveCalibration(c: StoredCalibration): void {

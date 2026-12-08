@@ -19,6 +19,7 @@ import { clearDeck, loadDeck, saveDeck } from './slides/store';
 import { SlideLink, openAudienceWindow } from './slides/sync';
 import {
   clearCalibration,
+  hasOutdatedCalibration,
   loadCalibration,
   loadScript,
   loadSettings,
@@ -44,6 +45,7 @@ export function mountApp(root: HTMLElement): void {
   let settings = loadSettings();
   let scriptText = loadScript() ?? SAMPLE_SCRIPT;
   let calibration: StoredCalibration | null = loadCalibration();
+  let outdatedCalibration = !calibration && hasOutdatedCalibration();
   let presenting: PresentHandle | null = null;
   let busy = false; // calibrating or starting
   let deck: SlideDeck | null = null;
@@ -114,7 +116,7 @@ export function mountApp(root: HTMLElement): void {
     h(
       'header',
       { class: 'hero' },
-      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.2.2 early preview')),
+      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.3 early preview')),
       h(
         'p',
         { class: 'lede' },
@@ -194,7 +196,7 @@ export function mountApp(root: HTMLElement): void {
       h(
         'p',
         { class: 'muted' },
-        'You will look at 9 dots, clicking each, then do 4 quick accuracy checks. It takes about 40 seconds. Calibrate again if you move your seat or change monitors.',
+        'Follow a moving dot with your eyes, point your nose at 5 dots, then look at 9 dots for an accuracy check. About 40 seconds, one click. Calibrate again if you change seat or monitor; for small shifts press G while presenting.',
       ),
       h('div', { class: 'row' }, calibButton, forgetCalib),
       calibSummary,
@@ -270,7 +272,23 @@ export function mountApp(root: HTMLElement): void {
       return h('label', { class: 'setting' }, h('span', null, 'Voice following sensitivity'), sel);
     };
 
+    const pointer = (): HTMLElement => {
+      const sel = h('select', null);
+      const options: [PrompterSettings['pointer'], string][] = [
+        ['eyes', 'My eyes (where I look)'],
+        ['head', 'My head (where my nose points)'],
+      ];
+      for (const [value, label] of options) sel.appendChild(h('option', { value }, label));
+      sel.value = settings.pointer;
+      sel.addEventListener('change', () => {
+        settings = { ...settings, pointer: sel.value as PrompterSettings['pointer'] };
+        persist();
+      });
+      return h('label', { class: 'setting' }, h('span', null, 'Move the panel with'), sel);
+    };
+
     rows.push(
+      pointer(),
       slider('Text size', 'fontSize', 2, (v) => `${v}px`),
       slider('Panel width', 'panelWidth', 0.01, (v) => `${Math.round(v * 100)}%`),
       slider('Panel height', 'panelHeight', 0.01, (v) => `${Math.round(v * 100)}%`),
@@ -339,10 +357,18 @@ export function mountApp(root: HTMLElement): void {
       const when = new Date(calibration.savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
       calibSummary.textContent = `Saved calibration: accuracy ${calibration.rating} (${calibration.meanErrorPctWidth.toFixed(
         1,
-      )}% error, right area ${Math.round(calibration.zoneAccuracy * 100)}% of the time) · ${calibration.viewport.w}×${
+      )}% error${
+        calibration.meanErrXPct !== undefined && calibration.meanErrYPct !== undefined
+          ? `: left–right ${calibration.meanErrXPct.toFixed(1)}%, up–down ${calibration.meanErrYPct.toFixed(1)}%`
+          : ''
+      }, right area ${Math.round(calibration.zoneAccuracy * 100)}% of the time) · ${calibration.viewport.w}×${
         calibration.viewport.h} · ${when}`;
     } else {
-      calibSummary.textContent = cameraOn ? 'Not calibrated yet.' : 'Turn the camera on first.';
+      calibSummary.textContent = outdatedCalibration
+        ? 'Calibration has changed in this version (it now handles head movement): please calibrate once more.'
+        : cameraOn
+          ? 'Not calibrated yet.'
+          : 'Turn the camera on first.';
     }
 
     startButton.disabled = busy || !cameraOn || !calibration || !hasScript;
@@ -688,6 +714,7 @@ export function mountApp(root: HTMLElement): void {
   forgetCalib.addEventListener('click', () => {
     clearCalibration();
     calibration = null;
+    outdatedCalibration = false;
     refresh();
   });
 
@@ -706,11 +733,14 @@ export function mountApp(root: HTMLElement): void {
           model: outcome.model,
           viewport: outcome.viewport,
           meanErrorPctWidth: outcome.metrics.meanErrorPctWidth,
+          meanErrXPct: outcome.metrics.meanErrXPct,
+          meanErrYPct: outcome.metrics.meanErrYPct,
           zoneAccuracy: outcome.metrics.zoneAccuracy,
           rating: outcome.metrics.rating,
           savedAt: Date.now(),
         };
         saveCalibration(calibration);
+        outdatedCalibration = false;
       }
       if (!fs && !outcome) showNotice('Your browser blocked full screen. Calibrating in a window works but is less accurate.');
     } catch (e) {

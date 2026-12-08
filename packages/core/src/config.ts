@@ -22,6 +22,8 @@ export interface PrompterSettings {
   showGazeDot: boolean;
   /** Show the small status readout. */
   showHud: boolean;
+  /** What moves the panel: where your eyes look, or where your head points. */
+  pointer: 'eyes' | 'head';
   /** Scroll the script by following your voice instead of your gaze. */
   voiceFollow: boolean;
   /** With voice following and slides: change the slide when you start the next slide's part of the script. */
@@ -48,6 +50,7 @@ export const DEFAULT_SETTINGS: PrompterSettings = {
   gazeScroll: true,
   showGazeDot: false,
   showHud: true,
+  pointer: 'eyes',
   voiceFollow: false,
   autoSlides: false,
   voiceEngine: 'on-device',
@@ -84,6 +87,7 @@ export function sanitizeSettings(input: unknown): PrompterSettings {
     if (typeof src[key] === 'boolean') out[key] = src[key] as boolean;
   }
   if (src.voiceEngine === 'on-device' || src.voiceEngine === 'cloud') out.voiceEngine = src.voiceEngine;
+  if (src.pointer === 'eyes' || src.pointer === 'head') out.pointer = src.pointer;
   if (src.followSensitivity === 'low' || src.followSensitivity === 'medium' || src.followSensitivity === 'high') {
     out.followSensitivity = src.followSensitivity;
   }
@@ -121,21 +125,70 @@ export const GAZE = {
 export const CALIBRATION = {
   /** 3x3 grid, as fractions of the viewport. Snake order keeps eye travel short. */
   gridMargin: 0.1,
-  /** Validation points, deliberately off the training grid. */
+  /** Accuracy check: the middle of each of the 9 screen areas, so every area gets a score. */
   validationPoints: [
-    [0.25, 0.25],
-    [0.75, 0.25],
-    [0.25, 0.75],
-    [0.75, 0.75],
+    [1 / 6, 1 / 6], [0.5, 1 / 6], [5 / 6, 1 / 6],
+    [5 / 6, 0.5], [0.5, 0.5], [1 / 6, 0.5],
+    [1 / 6, 5 / 6], [0.5, 5 / 6], [5 / 6, 5 / 6],
   ] as [number, number][],
-  /** Time spent collecting at each point, and how much of the start to ignore. */
-  collectMs: 1400,
-  discardMs: 450,
+  /** "Point your nose at the dot": centre, left, right, up, down. */
+  headPoints: [
+    [0.5, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.12], [0.5, 0.88],
+  ] as [number, number][],
+  /** Time at each accuracy-check dot, and how much of the start to ignore (eyes travelling). */
+  collectMs: 1300,
+  discardMs: 500,
+  /** Time at each nose-pointing dot (the head moves slower than the eyes). */
+  headCollectMs: 1700,
+  headDiscardMs: 750,
   /** Minimum usable samples at a point, or it is repeated. */
   minSamples: 10,
+  /** Minimum usable samples from the moving dot. */
+  minPursuitSamples: 120,
   /** Error (as % of viewport width) thresholds for the accuracy rating. */
   goodPct: 7,
   okPct: 12,
+} as const;
+
+/** "Follow the dot" calibration. */
+export const PURSUIT = {
+  /** How close to the screen edges the dot goes (fraction of the viewport). */
+  margin: 0.05,
+  /** Dot speed in screen widths per second (about 9 degrees/s on a laptop at arm's length). */
+  speedWidthsPerSec: 0.3,
+  /** Pause at each turn (ms). */
+  pauseMs: 550,
+  /** Ignore the start of each leg while the eyes catch up (ms). */
+  settleMs: 250,
+  /** Eye speed above this many times the typical speed counts as a jump. */
+  saccadeFactor: 4,
+  saccadeFloor: 0.004,
+  /** Candidate delays between the dot and the eyes (ms). */
+  lags: [0, 33, 67, 100, 133, 167, 200],
+} as const;
+
+/** Live drift correction while presenting. */
+export const DRIFT = {
+  /** Observations further off than this (fraction of width) are ignored as not believable. */
+  maxResidual: 0.25,
+  /** A re-centre can fix up to this much. */
+  maxSnap: 0.35,
+  /** Largest total horizontal offset (vertical may be 1.5x this). */
+  maxOffset: 0.25,
+  /** Per-frame weight while you speak the highlighted word (about 1.5 s to settle at 30 fps). */
+  voiceWeight: 0.02,
+  /**
+   * Voice only teaches when your gaze is already near the word: within this distance (fraction of
+   * width). Talking while you look at the audience or the slides must not drag the estimate onto the panel.
+   */
+  voiceMaxResidual: 0.12,
+  /** Per-frame weight while you read inside the panel, without voice. */
+  readWeight: 0.006,
+  /** Weight of a click on a word. */
+  clickWeight: 0.6,
+  /** Re-centre (G): wait, then collect for this long (ms). */
+  recenterWaitMs: 350,
+  recenterCollectMs: 900,
 } as const;
 
 /** Placement engine. */

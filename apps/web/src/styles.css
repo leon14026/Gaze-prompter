@@ -1070,3 +1070,55 @@ summary:focus-visible {
 .setting.toggle.sub {
   margin-left: 26px;
 }
+
+/* v0.3 calibration: moving dot and per-area results */
+.calib-dot.moving {
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border-width: 3px;
+}
+
+.calib-zone {
+  fill-opacity: 0.12;
+  stroke-opacity: 0.35;
+  stroke-width: 1.5;
+}
+
+.calib-zone.good {
+  fill: #22c55e;
+  stroke: #22c55e;
+}
+
+.calib-zone.ok {
+  fill: #f59e0b;
+  stroke: #f59e0b;
+}
+
+.calib-zone.poor {
+  fill: #ef4444;
+  stroke: #ef4444;
+}
+
+.calib-zone-label {
+  fill: #cbd5e1;
+  font: 600 15px system-ui, sans-serif;
+}
+
+.calib-advice {
+  color: var(--warn);
+}
+
+.recenter-dot {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  background: var(--accent);
+  box-shadow: 0 0 0 6px rgba(125, 211, 252, 0.25);
+  z-index: 40;
+  pointer-events: none;
+  animation: calib-pulse 0.9s ease-in-out infinite;
+}

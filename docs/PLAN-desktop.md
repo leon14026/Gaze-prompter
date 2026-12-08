@@ -26,7 +26,7 @@ It reuses `packages/core` from the web app (gaze tracking, calibration, placemen
 
 1. Double-click `GazePrompter.exe`. A small control window opens, and a tray icon appears.
 2. Load a script (`.md` / `.txt`), or **pull speaker notes from the open PowerPoint** (Phase 4).
-3. Calibrate on the laptop screen (9 dots plus a 4-dot check, as in the web app).
+3. Calibrate on the laptop screen (follow the dot, point your nose, then the 9-dot check, as in the web app).
 4. Start your slideshow as usual in PowerPoint or Google Slides.
 5. Press `Ctrl+Alt+G` to start prompting. The script panel appears where you look, on top of everything.
 6. The clicker advances slides normally, and the script jumps to the matching section.

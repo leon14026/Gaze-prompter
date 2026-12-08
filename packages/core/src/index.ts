@@ -5,6 +5,8 @@ export * from './gaze/oneEuro';
 export * from './gaze/fixation';
 export * from './gaze/features';
 export * from './gaze/calibration';
+export * from './gaze/pursuit';
+export * from './gaze/drift';
 export * from './prompter/placement';
 export * from './prompter/scroll';
 export * from './prompter/script';

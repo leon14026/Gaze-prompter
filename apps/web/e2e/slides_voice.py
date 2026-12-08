@@ -38,16 +38,8 @@ COLOURS = [(200, 30, 30), (30, 160, 60), (30, 70, 200), (220, 180, 20), (150, 40
 logs, results, external = [], [], []
 stage = ['init']
 
-SYNTH = """
-window.__vg = {x: 0.5, y: 0.5, on: false};
-const n = (s) => (Math.random() - 0.5) * s;
-window.__synth = (tx, ty) => { const dx = tx - 0.5, dy = ty - 0.5;
-  return [0.3*dx + 0.02*dy + 0.08*dx*dx + n(0.004), 0.2*dy - 0.01*dx + n(0.004), 0.5 + 0.35*dy + n(0.02),
-          0.5*dx + n(0.03), -0.4*dy + n(0.03), 0.05*dx + n(0.01), 0.04*dy + n(0.01), 0.5 + n(0.003), 0.45 + n(0.003)]; };
-setInterval(() => { if (!window.__vg.on) return;
-  window.__gp.tracker.inject({t: performance.now(), status: 'ok', features: window.__synth(window.__vg.x, window.__vg.y),
-                              interOcular: 0.2, marks: null}); }, 33);
-"""
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gp_sim import SIM as SYNTH, run_calibration  # noqa: E402
 
 # Microphone level, driven by hand: window.__lv.db is pushed every 20 ms.
 LEVELS = """
@@ -163,8 +155,8 @@ def main():
         page.on('pageerror', lambda e: logs.append(('pageerror', str(e))))
 
         page.goto(URL)
-        check('v0.2 setup renders with slides and voice cards',
-              'v0.2' in page.inner_text('h1') and 'Slides' in page.inner_text('.setup') and 'Voice' in page.inner_text('.setup'))
+        check('setup renders with slides and voice cards',
+              'v0.' in page.inner_text('h1') and 'Slides' in page.inner_text('.setup') and 'Voice' in page.inner_text('.setup'))
         check('audience button disabled before slides', page.is_disabled('button:has-text("Open audience window")'))
 
         # ---- loading PDFs ----
@@ -195,17 +187,7 @@ def main():
         page.evaluate('window.__vg.on = true')
         if 'Saved calibration' not in page.inner_text('.setup'):
             stage[0] = 'calibration'
-            page.click('button:has-text("Calibrate")')
-            deadline = time.time() + 240
-            while time.time() < deadline:
-                page.wait_for_selector('.calib-dot.waiting, .calib-card', timeout=30000)
-                if page.query_selector('.calib-card'):
-                    break
-                x = float(page.eval_on_selector('.calib-dot', 'e => e.style.left').strip('%')) / 100
-                y = float(page.eval_on_selector('.calib-dot', 'e => e.style.top').strip('%')) / 100
-                page.evaluate(f'window.__vg.x = {x}; window.__vg.y = {y}')
-                page.evaluate("document.querySelector('.calib-dot').click()")
-                page.wait_for_function("!document.querySelector('.calib-dot.collecting')", timeout=10000)
+            run_calibration(page)
             page.click('.calib-card .btn.primary')
             page.wait_for_selector('.setup:not([hidden])', timeout=10000)
             ctx.storage_state(path=STATE)
