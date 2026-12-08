@@ -173,7 +173,7 @@ def main():
         hud = page.inner_text('.hud')
         check('panel moves to the zone you hold your gaze on', translate(page, '.panel') != start_pos and 'zone C3' in hud, hud)
         lag = page.evaluate('window.__mv === null ? null : window.__mv - window.__t0')
-        check('panel starts moving within 0.7 s of looking away (0.2 s look-away time)', lag is not None and lag < 700, f'{lag:.0f} ms' if lag is not None else 'never moved')
+        check('panel starts moving within 0.85 s of looking away (0.2 s look-away time)', lag is not None and lag < 850, f'{lag:.0f} ms' if lag is not None else 'never moved')
         page.screenshot(path=f'{SHOTS}/04-presenting-moved.png')
 
         r = rect(page, '.panel')

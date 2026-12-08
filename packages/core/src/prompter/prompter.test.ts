@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, SETTING_LIMITS, sanitizeSettings } from '../config';
+import { AUTO_SLIDE, DEFAULT_SETTINGS, SETTING_LIMITS, sanitizeSettings } from '../config';
+import { AutoSlide } from './autoslide';
 import { PlacementEngine, panelRectForZone } from './placement';
 import { GazeScroller } from './scroll';
 import { countWords, estimateMinutes, parseInline, parseScript, sectionForSlide, slideForSection } from './script';
@@ -303,5 +304,90 @@ describe('slides and script sections', () => {
 
   it('returns null for a script with no sections', () => {
     expect(sectionForSlide(parseScript(''), 1)).toBeNull();
+  });
+});
+
+describe('automatic slide changes', () => {
+  // Sections: 0 = intro (no slide), 1 = slide 1, 2 = slide 2, 3 = slide 3.
+  const script = parseScript('Intro\n\n## Slide 1\none\n\n## Slide 2\ntwo\n\n## Slide 3\nthree');
+  const make = () => new AutoSlide(script);
+
+  it('is off by default and the setting is kept when valid', () => {
+    expect(DEFAULT_SETTINGS.autoSlides).toBe(false);
+    expect(sanitizeSettings({ autoSlides: true }).autoSlides).toBe(true);
+    expect(sanitizeSettings({ autoSlides: 'yes' }).autoSlides).toBe(false);
+  });
+
+  it('does nothing while you are still in the current slide\'s part', () => {
+    const a = make();
+    expect(a.hear(0, 1, 5, 1, 3)).toBeNull();
+    expect(a.hear(100, 1, 9, 1, 3)).toBeNull();
+    expect(a.wakeIn(100, 1)).toBeNull();
+  });
+
+  it('does not change on the first word of the next part, but does on the second', () => {
+    const a = make();
+    expect(a.hear(0, 2, 0, 1, 3)).toBeNull();
+    expect(a.hear(150, 2, 1, 1, 3)).toBe(2);
+  });
+
+  it('changes after a short wait if the part is only one word long or you pause', () => {
+    const a = make();
+    expect(a.hear(0, 2, 0, 1, 3)).toBeNull();
+    expect(a.wakeIn(100, 1)).toBe(AUTO_SLIDE.forwardConfirmMs - 100);
+    expect(a.tick(AUTO_SLIDE.forwardConfirmMs - 1, 1)).toBeNull();
+    expect(a.tick(AUTO_SLIDE.forwardConfirmMs, 1)).toBe(2);
+    expect(a.wakeIn(1000, 2)).toBeNull();
+  });
+
+  it('a stray word in another part is forgotten when the speaker is back where they were', () => {
+    const a = make();
+    expect(a.hear(0, 2, 0, 1, 3)).toBeNull();
+    expect(a.hear(100, 1, 7, 1, 3)).toBeNull();
+    expect(a.tick(2000, 1)).toBeNull();
+  });
+
+  it('follows a skip ahead, but not to a slide that does not exist', () => {
+    const a = make();
+    expect(a.hear(0, 3, 1, 1, 3)).toBe(3);
+    expect(a.hear(0, 3, 5, 1, 2)).toBeNull(); // the deck only has 2 slides
+  });
+
+  it('ignores parts that belong to no slide', () => {
+    const a = make();
+    expect(a.hear(0, 0, 5, 2, 3)).toBeNull();
+    expect(a.hear(0, null, 0, 2, 3)).toBeNull();
+  });
+
+  it('going back needs more words and more time', () => {
+    const a = make();
+    expect(a.hear(0, 1, 1, 2, 3)).toBeNull();
+    expect(a.hear(50, 1, 2, 2, 3)).toBeNull();
+    expect(a.hear(100, 1, AUTO_SLIDE.backWords - 1, 2, 3)).toBe(1);
+    const b = make();
+    expect(b.hear(0, 1, 0, 2, 3)).toBeNull();
+    expect(b.tick(AUTO_SLIDE.forwardConfirmMs + 10, 2)).toBeNull();
+    expect(b.tick(AUTO_SLIDE.backConfirmMs, 2)).toBe(1);
+  });
+
+  it('a slide key you press yourself wins for a few seconds', () => {
+    const a = make();
+    a.manualChange(1000);
+    expect(a.hear(1500, 3, 4, 2, 3)).toBeNull();
+    expect(a.hear(1000 + AUTO_SLIDE.graceMs - 1, 3, 4, 2, 3)).toBeNull();
+    expect(a.hear(1000 + AUTO_SLIDE.graceMs, 3, 4, 2, 3)).toBe(3);
+  });
+
+  it('works with titled sections when headings are not numbered', () => {
+    const titled = new AutoSlide(parseScript('## Welcome\nhi there\n\n## The plan\nplan it'));
+    expect(titled.hear(0, 1, 1, 1, 2)).toBe(2);
+  });
+
+  it('reset forgets a waiting change', () => {
+    const a = make();
+    a.hear(0, 2, 0, 1, 3);
+    a.reset();
+    expect(a.wakeIn(10, 1)).toBeNull();
+    expect(a.tick(5000, 1)).toBeNull();
   });
 });

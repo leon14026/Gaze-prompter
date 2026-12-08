@@ -4,7 +4,7 @@ An eye-tracking teleprompter for presentations. Your webcam works out where you 
 
 It runs entirely in the browser (Chrome or Edge): no install, no account, no server. Camera frames are processed on your device and never uploaded.
 
-> **Status: v0.2.1 early preview.** The gaze logic, slides and voice following are unit-tested, and the whole UI flow is tested end to end with *simulated* eye data and a *simulated* speech recogniser. Nothing has been tuned on a real face or with a real microphone yet. Expect to adjust the settings, and please report what you see.
+> **Status: v0.2.2 early preview.** The gaze logic, slides and voice following are unit-tested, and the whole UI flow is tested end to end with *simulated* eye data and a *simulated* speech recogniser. Nothing has been tuned on a real face or with a real microphone yet. Expect to adjust the settings, and please report what you see.
 
 ## What works
 
@@ -16,8 +16,9 @@ It runs entirely in the browser (Chrome or Edge): no install, no account, no ser
 - Hotkeys, text size, panel size and opacity, pinning.
 - **Slides (v0.2):** load a PDF (in Google Slides: File → Download → PDF). You see the current and next slide, a timer and the clock; the audience sees only the current slide in a second window. Arrow keys or a clicker change slides, `B` blanks the audience screen, and the script jumps to each slide's `## Slide N` section. *Use example slides* loads a 4-slide sample deck that matches the sample script, so you can try everything without your own PDF.
 - **Voice following (v0.2, English):** the script follows what you say, highlights the word you are on, **scrolls only as far as you have spoken and stops when you stop**, and finds its place again if you skip ahead, ad-lib or repeat a phrase. Mishearings, numbers ("2026"), contractions and filler words are handled. The English speech model (about 60 MB, one time) is **downloaded automatically** when you tick *Follow my voice*; if your browser wants you to start it, a *Download the English speech model* button appears.
+- **Automatic slide changes (v0.2.2):** tick *Also change the slides as I speak* (Voice card) and the slide changes when you start the next slide's part of the script. It needs slides, voice following and `## Slide N` headings; it never changes on one doubtful word, going back needs more evidence than going forward, and a slide key you press yourself wins for 3 seconds. Press `A` while presenting to switch it on or off.
 
-Not yet built: Google Slides import, automatic slide changes by voice (there is a "Next slide" prompt instead), an offline speech model for browsers without on-device speech, and the portable desktop app. See [`docs/`](docs/) for the plans.
+Not yet built: Google Slides import, an offline speech model for browsers without on-device speech, and the portable desktop app. See [`docs/`](docs/) for the plans.
 
 ## Try it
 
@@ -52,6 +53,7 @@ The camera needs `https://` or `localhost`.
 | `B` or `.` | Blank or restore the audience screen |
 | `Home` / `End` | First / last slide |
 | `V` | Voice following on or off (off releases the microphone) |
+| `A` | Slides change by voice on or off |
 | `R` | Re-anchor voice to the line you are looking at (or the reading line) |
 | `↑` / `↓`, mouse wheel | Scroll manually |
 | `[` / `]` | Panel moves sooner / later (look-away time, 0.05 s steps) |

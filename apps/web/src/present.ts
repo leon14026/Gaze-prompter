@@ -5,6 +5,7 @@
  */
 import {
   GAZE,
+  AutoSlide,
   FixationDetector,
   GazeScroller,
   OneEuro2D,
@@ -71,7 +72,7 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     { class: 'help' },
     h('strong', null, 'Look at another area for a moment and the script follows. '),
     o.deck
-      ? '→/←: next/previous slide · B: blank audience screen · V: voice on/off · R: re-anchor voice · Space: pause gaze scroll · P: pin · ↑/↓: scroll · +/−: text size · [ ]: panel speed · C: recalibrate · Esc: exit'
+      ? '→/←: next/previous slide · B: blank audience screen · V: voice on/off · A: slides change by voice · R: re-anchor voice · Space: pause gaze scroll · P: pin · ↑/↓: scroll · +/−: text size · [ ]: panel speed · C: recalibrate · Esc: exit'
       : 'Space: pause auto-scroll · P: pin · ←/→: sections · ↑/↓: scroll · V: voice on/off · R: re-anchor voice · +/−: text size · [ ]: panel speed · D: gaze dot · H: status · C: recalibrate · Esc: exit',
   );
   const grid = h('div', { class: 'grid-lines' });
@@ -117,6 +118,8 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
 
   /* Voice */
   const index = buildScriptIndex(o.script);
+  const autoSlide = new AutoSlide(o.script);
+  let autoTimer = 0;
   const wordEls = rendered.words;
   let follower: VoiceFollower | null = null;
   /** The follower is kept while voice is switched off (V), so its place in the script is not lost. */
@@ -266,14 +269,21 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
   }
 
   /* ---------- Slides ---------- */
-  function setPage(next: number, opts: { silent?: boolean } = {}): void {
+  function setPage(next: number, opts: { silent?: boolean; fromVoice?: boolean } = {}): void {
     if (!deck) return;
     const p = clamp(Math.trunc(next), 1, deck.pageCount);
     const changed = p !== page;
     page = p;
+    // A slide you changed yourself wins over voice for a few seconds.
+    if (!opts.fromVoice) autoSlide.manualChange(performance.now());
     stage?.setPage(page, black);
     publish();
     if (!changed) return;
+    if (opts.fromVoice) {
+      // The voice is already in this slide's part of the script; do not move it.
+      updateNextChip();
+      return;
+    }
     // Bring the matching part of the script into view and tell the voice where we are.
     const sec = sectionForSlide(o.script, page);
     if (sec !== null && rendered.sections[sec]) {
@@ -340,12 +350,56 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     lastVoiceSection = e.section;
     lastVoiceToken = e.tokenPos;
     updateNextChip();
+    considerAutoSlide();
+  }
+
+  /** With "change slides automatically" on, move to the slide whose part of the script is being spoken. */
+  function considerAutoSlide(): void {
+    window.clearTimeout(autoTimer);
+    if (!deck || !voiceOn || !settings.autoSlides || lastVoiceSection === null || lastVoiceToken < 0) return;
+    const first = index.sectionFirstToken[lastVoiceSection];
+    const wordsIn = first >= 0 ? Math.max(0, lastVoiceToken - first) : 0;
+    const now = performance.now();
+    const next = autoSlide.hear(now, lastVoiceSection, wordsIn, page, deck.pageCount);
+    if (next !== null) {
+      setPage(next, { silent: true, fromVoice: true });
+      return;
+    }
+    const wake = autoSlide.wakeIn(now, page);
+    if (wake === null) return;
+    autoTimer = window.setTimeout(() => {
+      if (!deck || !voiceOn || !settings.autoSlides) return;
+      const late = autoSlide.tick(performance.now(), page);
+      if (late !== null) setPage(late, { silent: true, fromVoice: true });
+    }, wake + 5);
+  }
+
+  /** `A`: change slides by voice, or only with the keys. */
+  function toggleAutoSlides(): void {
+    if (!deck) {
+      showToast('Load slides first to change them by voice.');
+      return;
+    }
+    settings.autoSlides = !settings.autoSlides;
+    o.onSettingsChange({ ...settings });
+    window.clearTimeout(autoTimer);
+    autoSlide.reset();
+    updateNextChip();
+    paintVoiceBadge();
+    showToast(
+      !settings.autoSlides
+        ? 'Slides change only with the keys'
+        : voiceOn
+          ? 'Slides now change as you speak'
+          : 'Slides will change as you speak · turn voice on with V',
+      3500,
+    );
   }
 
   /** "Next slide" appears when the last few words of this slide's part of the script are being read. */
   function updateNextChip(): void {
     let show = false;
-    if (deck && voiceOn && page < deck.pageCount && lastVoiceSection !== null && lastVoiceToken >= 0) {
+    if (deck && voiceOn && !settings.autoSlides && page < deck.pageCount && lastVoiceSection !== null && lastVoiceToken >= 0) {
       const mine = sectionForSlide(o.script, page);
       const last = index.sectionLastToken[lastVoiceSection];
       show = mine === lastVoiceSection && last >= 0 && lastVoiceToken >= last - 2;
@@ -378,6 +432,7 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
       cls += ' idle';
       text = '🎙 waiting for you';
     }
+    if (deck && settings.autoSlides && (text.endsWith('following') || text.endsWith('waiting for you'))) text += ' · slides auto';
     voiceBadge.className = cls;
     voiceBadge.textContent = text;
   }
@@ -439,6 +494,8 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     voiceOn = false;
     voiceStatus = null;
     nextChip.hidden = true;
+    window.clearTimeout(autoTimer);
+    autoSlide.reset();
     paintVoiceBadge();
     applySettingsToDom();
   }
@@ -540,6 +597,10 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
       case 'v':
       case 'V':
         toggleVoice();
+        break;
+      case 'a':
+      case 'A':
+        toggleAutoSlides();
         break;
       case 'r':
       case 'R':
@@ -723,6 +784,7 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
       cancelAnimationFrame(rafId);
       window.clearTimeout(helpTimer);
       window.clearTimeout(toastTimer);
+      window.clearTimeout(autoTimer);
       window.clearInterval(watchdog);
       window.clearInterval(audienceTimer);
       for (const f of offLink) f();

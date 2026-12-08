@@ -90,6 +90,8 @@ export function mountApp(root: HTMLElement): void {
 
   // Voice
   const voiceToggle = h('input', { type: 'checkbox' });
+  const autoSlidesToggle = h('input', { type: 'checkbox' });
+  const autoSlidesHint = h('p', { class: 'status', 'aria-live': 'polite', hidden: true });
   const engineDevice = h('input', { type: 'radio', name: 'voice-engine', value: 'on-device' });
   const engineCloud = h('input', { type: 'radio', name: 'voice-engine', value: 'cloud' });
   const cloudNote = h(
@@ -112,7 +114,7 @@ export function mountApp(root: HTMLElement): void {
     h(
       'header',
       { class: 'hero' },
-      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.2.1 early preview')),
+      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.2.2 early preview')),
       h(
         'p',
         { class: 'lede' },
@@ -168,6 +170,13 @@ export function mountApp(root: HTMLElement): void {
         'The script follows what you say, English only. It stops when you stop, and finds your place again if you skip ahead or ad-lib. Needs Chrome or Edge.',
       ),
       h('label', { class: 'setting toggle' }, voiceToggle, h('span', null, 'Follow my voice while presenting')),
+      h(
+        'label',
+        { class: 'setting toggle sub' },
+        autoSlidesToggle,
+        h('span', null, 'Also change the slides as I speak (needs slides)'),
+      ),
+      autoSlidesHint,
       h(
         'div',
         { class: 'radio-group', role: 'radiogroup', 'aria-label': 'Speech recognition' },
@@ -351,6 +360,8 @@ export function mountApp(root: HTMLElement): void {
   // Voice ------------------------------------------------------------
   function syncVoiceCard(): void {
     voiceToggle.checked = settings.voiceFollow;
+    autoSlidesToggle.checked = settings.autoSlides;
+    paintAutoSlidesHint();
     engineDevice.checked = settings.voiceEngine === 'on-device';
     engineCloud.checked = settings.voiceEngine === 'cloud';
     cloudNote.hidden = settings.voiceEngine !== 'cloud';
@@ -362,6 +373,34 @@ export function mountApp(root: HTMLElement): void {
     // Turning voice on fetches the speech model right away, so it is ready by the time you present.
     if (settings.voiceFollow) voiceCheck.refresh(true);
   });
+  autoSlidesToggle.addEventListener('change', () => {
+    settings = { ...settings, autoSlides: autoSlidesToggle.checked };
+    saveSettings(settings);
+    paintAutoSlidesHint();
+  });
+  /** Says what automatic slide changes need, and whether this script and deck are ready for them. */
+  function paintAutoSlidesHint(): void {
+    autoSlidesHint.hidden = !settings.autoSlides;
+    if (!settings.autoSlides) return;
+    let text: string;
+    let tone = 'status';
+    if (!deck) {
+      text = 'Load your slides in step 3 first. Until then this does nothing.';
+      tone = 'status warn';
+    } else {
+      const parsed = parseScript(scriptText);
+      let matched = 0;
+      for (let p = 1; p <= deck.pageCount; p++) if (sectionForSlide(parsed, p) !== null) matched++;
+      if (matched === 0) {
+        text = 'Put “## Slide 1”, “## Slide 2”… headings in your script so it knows which slide each part belongs to.';
+        tone = 'status warn';
+      } else {
+        text = `The slide changes when you start that slide’s part of the script (${matched} of ${deck.pageCount} slides). Needs voice following. Press A while presenting to switch it on or off.`;
+      }
+    }
+    autoSlidesHint.textContent = text;
+    autoSlidesHint.className = tone;
+  }
   for (const input of [engineDevice, engineCloud]) {
     input.addEventListener('change', () => {
       if (!input.checked) return;
@@ -376,6 +415,7 @@ export function mountApp(root: HTMLElement): void {
 
   // Slides -----------------------------------------------------------
   function refreshSlides(): void {
+    paintAutoSlidesHint();
     const has = deck !== null;
     pdfRemoveBtn.hidden = !has;
     slidesBox.hidden = !has;

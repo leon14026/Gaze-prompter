@@ -24,6 +24,8 @@ export interface PrompterSettings {
   showHud: boolean;
   /** Scroll the script by following your voice instead of your gaze. */
   voiceFollow: boolean;
+  /** With voice following and slides: change the slide when you start the next slide's part of the script. */
+  autoSlides: boolean;
   /** 'on-device' keeps audio on this computer. 'cloud' uses the browser maker's speech service. */
   voiceEngine: 'on-device' | 'cloud';
   /** Where the word you are saying sits in the panel (fraction from the top). */
@@ -47,6 +49,7 @@ export const DEFAULT_SETTINGS: PrompterSettings = {
   showGazeDot: false,
   showHud: true,
   voiceFollow: false,
+  autoSlides: false,
   voiceEngine: 'on-device',
   readingLine: 0.33,
   stopDelayMs: 300,
@@ -77,7 +80,7 @@ export function sanitizeSettings(input: unknown): PrompterSettings {
       out[key] = Math.min(max, Math.max(min, v));
     }
   }
-  for (const key of ['gazeScroll', 'showGazeDot', 'showHud', 'voiceFollow', 'dimSpoken'] as const) {
+  for (const key of ['gazeScroll', 'showGazeDot', 'showHud', 'voiceFollow', 'autoSlides', 'dimSpoken'] as const) {
     if (typeof src[key] === 'boolean') out[key] = src[key] as boolean;
   }
   if (src.voiceEngine === 'on-device' || src.voiceEngine === 'cloud') out.voiceEngine = src.voiceEngine;
@@ -86,6 +89,19 @@ export function sanitizeSettings(input: unknown): PrompterSettings {
   }
   return out;
 }
+
+/** Automatic slide changes by voice. A wrong guess is seen by the audience, so it must be confirmed. */
+export const AUTO_SLIDE = {
+  /** Going forward: change once this many words of the new part have been said... */
+  forwardWords: 2,
+  /** ...or once the speaker is still in it after this long (ms), for very short parts. */
+  forwardConfirmMs: 400,
+  /** Going back is rare, so it needs more evidence. */
+  backWords: 4,
+  backConfirmMs: 1000,
+  /** After you press a slide key yourself, voice does not change the slide for this long (ms). */
+  graceMs: 3000,
+} as const;
 
 /** Gaze pipeline constants. */
 export const GAZE = {

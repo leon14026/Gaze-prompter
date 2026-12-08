@@ -1066,3 +1066,7 @@ summary:focus-visible {
 .aud-root.idle .aud-hint {
   opacity: 0;
 }
+
+.setting.toggle.sub {
+  margin-left: 26px;
+}
