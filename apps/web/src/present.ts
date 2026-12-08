@@ -10,9 +10,11 @@ import {
   OneEuro2D,
   PlacementEngine,
   SETTING_LIMITS,
+  buildScriptIndex,
   clamp,
   panelRectForZone,
   predict,
+  sectionForSlide,
   zoneCell,
   zoneName,
   type CalibrationModel,
@@ -23,7 +25,12 @@ import {
 } from '@gazeprompter/core';
 import { h } from './dom';
 import { renderScript } from './scriptView';
+import type { SlideDeck } from './slides/pdf';
+import { createStage, type Stage } from './slides/stage';
+import type { SlideLink } from './slides/sync';
 import type { GazeFrame, GazeTracker } from './tracker';
+import { VoiceFollower, type FollowerStatus, type MoveEvent } from './voice/follow';
+import { createVoiceSession } from './voice/session';
 
 export type ExitReason = 'user' | 'recalibrate' | 'fullscreen-exit' | 'camera-lost';
 
@@ -34,6 +41,9 @@ export interface PresentOptions {
   settings: PrompterSettings;
   onSettingsChange: (s: PrompterSettings) => void;
   onExit: (reason: ExitReason) => void;
+  /** Slides to show on this screen and (through `link`) on the audience screen. */
+  deck?: SlideDeck | null;
+  link?: SlideLink | null;
 }
 
 export interface PresentHandle {
@@ -49,7 +59,9 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
   const content = h('div', { class: 'panel-content' }, rendered.root);
   const viewport = h('div', { class: 'panel-viewport' }, content);
   const badge = h('div', { class: 'panel-badge' });
-  const panel = h('div', { class: 'panel' }, viewport, badge);
+  const voiceBadge = h('div', { class: 'voice-badge', hidden: true, role: 'status' });
+  const nextChip = h('button', { class: 'next-chip', type: 'button', hidden: true }, 'Next slide →');
+  const panel = h('div', { class: 'panel' }, viewport, badge, voiceBadge, nextChip);
   const zoneHint = h('div', { class: 'zone-hint off' }, h('div', { class: 'zone-hint-bar' }));
   const gazeDot = h('div', { class: 'gaze-dot' });
   const hud = h('div', { class: 'hud', role: 'status' });
@@ -58,11 +70,17 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     'div',
     { class: 'help' },
     h('strong', null, 'Look at another area for a moment and the script follows. '),
-    'Space: pause auto-scroll · P: pin · ←/→: sections · ↑/↓: scroll · +/−: text size · D: gaze dot · H: status · C: recalibrate · Esc: exit',
+    o.deck
+      ? '→/←: next/previous slide · B: blank audience screen · V: voice on/off · R: re-anchor voice · Space: pause gaze scroll · P: pin · ↑/↓: scroll · +/−: text size · C: recalibrate · Esc: exit'
+      : 'Space: pause auto-scroll · P: pin · ←/→: sections · ↑/↓: scroll · V: voice on/off · R: re-anchor voice · +/−: text size · D: gaze dot · H: status · C: recalibrate · Esc: exit',
   );
   const grid = h('div', { class: 'grid-lines' });
   // Help text first so the panel is always drawn over it.
-  const root = h('div', { class: 'present' }, grid, help, zoneHint, panel, gazeDot, hud, toast);
+  const deck = o.deck ?? null;
+  const link = o.link ?? null;
+  const stage: Stage | null = deck ? createStage(deck) : null;
+  // Slides first, so everything else is drawn over them.
+  const root = h('div', { class: `present${deck ? ' has-slides' : ''}` }, stage?.el, grid, help, zoneHint, panel, gazeDot, hud, toast);
   host.appendChild(root);
 
   /* ---------- State ---------- */
@@ -89,14 +107,35 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
   let hudAt = 0;
   let toastTimer = 0;
 
+  /* Slides */
+  let page = 1;
+  let black = false;
+  let audienceUp = false;
+
+  /* Voice */
+  const index = buildScriptIndex(o.script);
+  const wordEls = rendered.words;
+  let follower: VoiceFollower | null = null;
+  /** The follower is kept while voice is switched off (V), so its place in the script is not lost. */
+  let voiceOn = false;
+  let voiceStatus: FollowerStatus | null = null;
+  let lastVoiceSection: number | null = null;
+  let lastVoiceToken = -1;
+
   /* ---------- Layout ---------- */
   function applySettingsToDom(): void {
     root.style.setProperty('--fs', `${settings.fontSize}px`);
     root.style.setProperty('--panel-opacity', String(settings.panelOpacity));
+    root.classList.toggle('dim-spoken', settings.dimSpoken);
     gazeDot.style.display = settings.showGazeDot ? '' : 'none';
     hud.style.display = settings.showHud ? '' : 'none';
     placement.setOptions({ dwellMs: settings.dwellMs });
-    scroller.enabled = settings.gazeScroll;
+    scroller.enabled = settings.gazeScroll && !voiceDrives();
+  }
+
+  /** While the voice is being followed, it (not the eyes) moves the script. */
+  function voiceDrives(): boolean {
+    return voiceOn && voiceStatus?.engine === 'listening';
   }
 
   function layout(animate: boolean): void {
@@ -127,11 +166,11 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     scrollTarget = clamp(scrollTarget + px, 0, maxScroll());
   }
 
-  function showToast(text: string): void {
+  function showToast(text: string, ms = 1600): void {
     toast.textContent = text;
     toast.classList.add('on');
     window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => toast.classList.remove('on'), 1600);
+    toastTimer = window.setTimeout(() => toast.classList.remove('on'), ms);
   }
 
   function updateBadge(): void {
@@ -199,7 +238,7 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
         h('span', { class: `dot ${faceOk ? 'ok' : 'bad'}` }),
         `${faceOk ? 'tracking' : 'no face'} · ${tracker.fps} fps · zone ${zoneName(placement.zone)} · ${
           placement.pinned ? 'pinned' : 'following'
-        } · scroll ${scroller.enabled ? 'on' : 'paused'}`,
+        } · scroll ${voiceDrives() ? 'by voice' : scroller.enabled ? 'by gaze' : 'paused'}`,
       );
     }
   }
@@ -216,6 +255,234 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     rafId = requestAnimationFrame(animate);
   }
 
+  /* ---------- Slides ---------- */
+  function setPage(next: number, opts: { silent?: boolean } = {}): void {
+    if (!deck) return;
+    const p = clamp(Math.trunc(next), 1, deck.pageCount);
+    const changed = p !== page;
+    page = p;
+    stage?.setPage(page, black);
+    publish();
+    if (!changed) return;
+    // Bring the matching part of the script into view and tell the voice where we are.
+    const sec = sectionForSlide(o.script, page);
+    if (sec !== null && rendered.sections[sec]) {
+      placeAt(rendered.sections[sec].offsetTop);
+      follower?.moveToSection(sec);
+      lastVoiceSection = sec;
+      lastVoiceToken = -1;
+      updateNextChip();
+    }
+    if (!opts.silent) showToast(`Slide ${page} of ${deck.pageCount}`);
+  }
+
+  function publish(): void {
+    if (deck) link?.send({ type: 'state', deckId: deck.id, page, black });
+  }
+
+  function toggleBlack(): void {
+    black = !black;
+    stage?.setPage(page, black);
+    publish();
+    showToast(black ? 'Audience screen blank' : 'Audience screen showing');
+  }
+
+  function slideKey(key: string): boolean {
+    switch (key) {
+      case 'ArrowRight':
+      case 'PageDown':
+        setPage(page + 1);
+        return true;
+      case 'ArrowLeft':
+      case 'PageUp':
+        setPage(page - 1);
+        return true;
+      case 'Home':
+        setPage(1);
+        return true;
+      case 'End':
+        if (deck) setPage(deck.pageCount);
+        return true;
+      case 'b':
+      case 'B':
+      case '.':
+        toggleBlack();
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /* ---------- Voice ---------- */
+  /** Distance from the top of the script to this element, however deeply it is nested. */
+  function offsetInContent(el: HTMLElement): number {
+    return el.getBoundingClientRect().top - content.getBoundingClientRect().top;
+  }
+
+  /** Scroll so this script position sits on the reading line (a third of the way down the panel). */
+  function placeAt(top: number, line = settings.readingLine): void {
+    scrollTarget = clamp(top - panelRect.h * line, 0, maxScroll());
+  }
+
+  function onVoiceMove(e: MoveEvent): void {
+    const el = e.wordId >= 0 ? wordEls[e.wordId] : null;
+    if (el) placeAt(offsetInContent(el));
+    lastVoiceSection = e.section;
+    lastVoiceToken = e.tokenPos;
+    updateNextChip();
+  }
+
+  /** "Next slide" appears when the last few words of this slide's part of the script are being read. */
+  function updateNextChip(): void {
+    let show = false;
+    if (deck && voiceOn && page < deck.pageCount && lastVoiceSection !== null && lastVoiceToken >= 0) {
+      const mine = sectionForSlide(o.script, page);
+      const last = index.sectionLastToken[lastVoiceSection];
+      show = mine === lastVoiceSection && last >= 0 && lastVoiceToken >= last - 2;
+    }
+    nextChip.hidden = !show;
+  }
+
+  function paintVoiceBadge(): void {
+    const st = voiceStatus;
+    if (!voiceOn || !st) {
+      voiceBadge.hidden = true;
+      return;
+    }
+    voiceBadge.hidden = false;
+    let cls = 'voice-badge';
+    let text: string;
+    if (st.engine === 'error') {
+      cls += ' bad';
+      text = '🎙 voice stopped';
+    } else if (st.engine !== 'listening') {
+      cls += ' idle';
+      text = '🎙 starting…';
+    } else if (st.lost) {
+      cls += ' warn';
+      text = '🎙 lost your place · R to re-anchor';
+    } else if (st.vad === 'speaking') {
+      cls += ' ok';
+      text = '🎙 following';
+    } else {
+      cls += ' idle';
+      text = '🎙 waiting for you';
+    }
+    voiceBadge.className = cls;
+    voiceBadge.textContent = text;
+  }
+
+  function onVoiceStatus(st: FollowerStatus): void {
+    voiceStatus = st;
+    if (st.engine === 'error' && st.error) showToast(st.error, 6000);
+    applySettingsToDom();
+    paintVoiceBadge();
+  }
+
+  async function startVoice(): Promise<void> {
+    if (voiceOn) return;
+    if (wordEls.length === 0) {
+      showToast('There is no script text to follow.');
+      return;
+    }
+    if (wordEls.length !== index.words.length) {
+      // Should never happen: the page and the index must list the same words.
+      console.error('GazePrompter: script words and index disagree', wordEls.length, index.words.length);
+      showToast('Voice following could not read this script.');
+      return;
+    }
+    if (!follower) {
+      const session = createVoiceSession(settings.voiceEngine);
+      follower = new VoiceFollower({
+        index,
+        words: wordEls,
+        engine: session.engine,
+        levels: session.levels,
+        getSettings: () => settings,
+        onMove: onVoiceMove,
+        onStatus: onVoiceStatus,
+      });
+      // Start where the presenter is: the current slide's part of the script, if there is one.
+      const sec = deck ? sectionForSlide(o.script, page) : null;
+      if (sec !== null) follower.moveToSection(sec);
+    }
+    const f = follower;
+    voiceOn = true;
+    voiceStatus = f.status;
+    paintVoiceBadge();
+    try {
+      await f.start();
+      showToast('Listening. Just start speaking.');
+    } catch (e) {
+      f.stop();
+      voiceOn = false;
+      voiceStatus = null;
+      paintVoiceBadge();
+      applySettingsToDom();
+      showToast(e instanceof Error ? e.message : 'Could not start the microphone.', 6000);
+    }
+  }
+
+  /** Release the microphone but remember the place in the script. */
+  function stopVoice(): void {
+    follower?.stop();
+    voiceOn = false;
+    voiceStatus = null;
+    nextChip.hidden = true;
+    paintVoiceBadge();
+    applySettingsToDom();
+  }
+
+  function toggleVoice(): void {
+    if (voiceOn) {
+      stopVoice();
+      showToast('Voice following off');
+    } else {
+      void startVoice();
+    }
+  }
+
+  /** The word the presenter is looking at, or failing that the one on the reading line. */
+  function wordNearPoint(x: number, y: number): number {
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < wordEls.length; i++) {
+      const r = wordEls[i].getBoundingClientRect();
+      if (r.height === 0) continue;
+      const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      const d = dy * 4 + dx; // being on the right line matters most
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  function reanchor(): void {
+    if (!follower || !voiceOn) {
+      showToast('Voice following is off (V)');
+      return;
+    }
+    const inPanel =
+      gaze && gaze.x >= panelRect.x && gaze.x <= panelRect.x + panelRect.w && gaze.y >= panelRect.y && gaze.y <= panelRect.y + panelRect.h;
+    const x = inPanel && gaze ? gaze.x : panelRect.x + panelRect.w / 2;
+    const y = inPanel && gaze ? gaze.y : panelRect.y + panelRect.h * settings.readingLine;
+    const id = wordNearPoint(x, y);
+    if (id >= 0) {
+      follower.moveToWord(id);
+      showToast(inPanel ? 'Anchored where you are looking' : 'Anchored at the reading line');
+    }
+  }
+
+  function onContentClick(e: MouseEvent): void {
+    const el = (e.target as HTMLElement | null)?.closest?.('.w');
+    if (!el || !follower || !voiceOn) return;
+    const id = wordEls.indexOf(el as HTMLElement);
+    if (id >= 0) follower.moveToWord(id);
+  }
+
   /* ---------- Input ---------- */
   function sectionOffsets(): number[] {
     return rendered.sections.map((s) => s.offsetTop);
@@ -225,12 +492,20 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
     const offs = sectionOffsets();
     if (!offs.length) return;
     const here = scrollTarget + 4;
-    if (dir === 1) scrollTarget = offs.find((o) => o > here + 8) ?? scrollTarget;
-    else {
-      const prev = [...offs].reverse().find((o) => o < here - 8);
-      scrollTarget = prev ?? 0;
-    }
+    let target: number | undefined;
+    if (dir === 1) target = offs.find((o) => o > here + 8);
+    else target = [...offs].reverse().find((o) => o < here - 8) ?? 0;
+    if (target === undefined) return;
+    scrollTarget = target;
     clampScroll();
+    // Keep the voice in step with where the script was moved to.
+    const sec = offs.indexOf(target);
+    if (follower && sec >= 0) {
+      follower.moveToSection(sec);
+      lastVoiceSection = sec;
+      lastVoiceToken = -1;
+      updateNextChip();
+    }
   }
 
   function changeFont(delta: number): void {
@@ -246,7 +521,20 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
   function onKey(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const lineStep = settings.fontSize * 1.6;
+    if (deck && ['ArrowRight', 'ArrowLeft', 'PageDown', 'PageUp', 'Home', 'End', 'b', 'B', '.'].includes(e.key)) {
+      e.preventDefault();
+      if (!e.repeat) slideKey(e.key);
+      return;
+    }
     switch (e.key) {
+      case 'v':
+      case 'V':
+        toggleVoice();
+        break;
+      case 'r':
+      case 'R':
+        reanchor();
+        break;
       case ' ':
         e.preventDefault();
         settings.gazeScroll = !settings.gazeScroll;
@@ -344,6 +632,47 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
   rafId = requestAnimationFrame(animate);
 
   const off = tracker.on(onFrame);
+
+  // Slides: show the first one, answer the audience window, and take its clicker keys.
+  const offLink: (() => void)[] = [];
+  let audienceTimer = 0;
+  if (deck && stage) {
+    stage.setPage(page, black);
+    stage.setAudience(false);
+    if (link) {
+      publish();
+      offLink.push(
+        link.on((m) => {
+          if (m.type === 'hello') {
+            audienceUp = true;
+            stage.setAudience(true);
+            publish();
+          } else if (m.type === 'key') slideKey(m.key);
+          else if (m.type === 'bye') {
+            audienceUp = false;
+            stage.setAudience(false);
+          }
+        }),
+      );
+      const check = (): void => {
+        void link.ping(600).then((ok) => {
+          if (stopped) return;
+          if (ok !== audienceUp) {
+            audienceUp = ok;
+            stage.setAudience(ok);
+          }
+        });
+      };
+      check();
+      audienceTimer = window.setInterval(check, 2500);
+    }
+    const sec = sectionForSlide(o.script, page);
+    if (sec !== null && rendered.sections[sec]) requestAnimationFrame(() => placeAt(rendered.sections[sec].offsetTop));
+  }
+
+  if (settings.voiceFollow) void startVoice();
+  content.addEventListener('click', onContentClick);
+  nextChip.addEventListener('click', () => setPage(page + 1));
   window.addEventListener('keydown', onKey);
   window.addEventListener('resize', onResize);
   panel.addEventListener('wheel', onWheel, { passive: false });
@@ -365,6 +694,12 @@ export function startPresenting(host: HTMLElement, o: PresentOptions): PresentHa
       window.clearTimeout(helpTimer);
       window.clearTimeout(toastTimer);
       window.clearInterval(watchdog);
+      window.clearInterval(audienceTimer);
+      for (const f of offLink) f();
+      content.removeEventListener('click', onContentClick);
+      follower?.stop();
+      follower = null;
+      stage?.destroy();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onResize);
       document.removeEventListener('fullscreenchange', onFullscreenChange);

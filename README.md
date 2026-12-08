@@ -4,9 +4,9 @@ An eye-tracking teleprompter for presentations. Your webcam works out where you 
 
 It runs entirely in the browser (Chrome or Edge): no install, no account, no server. Camera frames are processed on your device and never uploaded.
 
-> **Status: v0.1 early preview.** The gaze logic is unit-tested and the whole UI flow is tested end to end with *simulated* eye data, but the thresholds have not been tuned on real faces yet. Expect to adjust the settings, and please report what you see.
+> **Status: v0.2 early preview.** The gaze logic, slides and voice following are unit-tested, and the whole UI flow is tested end to end with *simulated* eye data and a *simulated* speech recogniser. Nothing has been tuned on a real face or with a real microphone yet. Expect to adjust the settings, and please report what you see.
 
-## What works in v0.1
+## What works
 
 - Webcam face and iris tracking (MediaPipe Face Landmarker, running locally).
 - 9-point calibration plus a 4-point accuracy check, with a visual result and a saved calibration.
@@ -14,8 +14,10 @@ It runs entirely in the browser (Chrome or Edge): no install, no account, no ser
 - Optional auto-scroll when you read near the bottom of the panel.
 - Paste or load a script (`.md` / `.txt`), with `## Slide N` sections, bold/italic, bullets and `[PAUSE]` `[CLICK]` `[SLOW]` cue chips.
 - Hotkeys, text size, panel size and opacity, pinning.
+- **Slides (v0.2):** load a PDF (in Google Slides: File → Download → PDF). You see the current and next slide, a timer and the clock; the audience sees only the current slide in a second window. Arrow keys or a clicker change slides, `B` blanks the audience screen, and the script jumps to each slide's `## Slide N` section.
+- **Voice following (v0.2, English):** the script follows what you say, highlights the word you are on, **scrolls only as far as you have spoken and stops when you stop**, and finds its place again if you skip ahead, ad-lib or repeat a phrase. Mishearings, numbers ("2026"), contractions and filler words are handled.
 
-Not yet built: slides and the second-screen audience window, Google Slides import, voice following, the portable desktop app. See [`docs/`](docs/) for the plans.
+Not yet built: Google Slides import, automatic slide changes by voice (there is a "Next slide" prompt instead), an offline speech model for browsers without on-device speech, and the portable desktop app. See [`docs/`](docs/) for the plans.
 
 ## Try it
 
@@ -34,17 +36,24 @@ The camera needs `https://` or `localhost`.
 
 1. **Enable the camera.** Check that the chips say *Face found*, *Light OK*, *Distance OK*.
 2. **Add your script.** Paste it or load a file. Start a section with `## Slide 1` (any `##` heading works).
-3. **Calibrate.** The page goes full screen. Look at each dot and click it, then do the 4 accuracy checks. You get an accuracy rating and a picture of where it thought you looked.
-4. **Start presenting.** The script panel starts at the top centre. Look at another area and keep looking; the panel moves there.
+3. **Slides (optional).** Load a PDF, then press *Open audience window*. It opens on your other screen if the browser allows, otherwise drag it to the projector; click it and press `F` for full screen.
+4. **Voice (optional).** Tick *Follow my voice*, then *Test my voice* to check the microphone and what the browser hears.
+5. **Calibrate.** The page goes full screen. Look at each dot and click it, then do the 4 accuracy checks. You get an accuracy rating and a picture of where it thought you looked.
+6. **Start presenting.** The script panel starts at the top centre. Look at another area and keep looking; the panel moves there.
 
 ### Keys while presenting
 
 | Key | Action |
 |---|---|
-| `Space` | Pause or resume auto-scroll |
+| `Space` | Pause or resume gaze auto-scroll |
 | `P` | Pin the panel where it is / let it follow your gaze again |
-| `←` / `→` | Previous / next script section |
-| `↑` / `↓`, `PageUp` / `PageDown`, mouse wheel | Scroll manually |
+| `→` / `PageDown`, `←` / `PageUp` | Next / previous slide (with slides loaded; the audience window passes clicker keys on too) |
+| `←` / `→` | Previous / next script section (without slides) |
+| `B` or `.` | Blank or restore the audience screen |
+| `Home` / `End` | First / last slide |
+| `V` | Voice following on or off (off releases the microphone) |
+| `R` | Re-anchor voice to the line you are looking at (or the reading line) |
+| `↑` / `↓`, mouse wheel | Scroll manually |
 | `+` / `−` | Text size |
 | `D` | Show the gaze dot (handy for checking accuracy) |
 | `H` | Show or hide the status line |
@@ -72,6 +81,7 @@ Single line breaks are kept, so you can write one sentence per line. Cue tags sh
 - Camera at about eye level, 50 to 60 cm away, whole face in view.
 - Sit where you will actually present, and calibrate there. Recalibrate if you move your seat or switch monitors.
 - Keep your head fairly still while calibrating.
+- For voice: use a headset or a mic close to your mouth, and avoid speakers playing loudly nearby. If it loses your place the badge turns amber; press `R` or click a word in the panel.
 - Webcam gaze is coarse (expect roughly 100 to 200 px of error), which is why the panel snaps between 9 zones instead of following your eyes pixel by pixel.
 
 ## How it works
@@ -82,17 +92,28 @@ Single line breaks are kept, so you can write one sentence per line. Cue tags sh
 4. A One-Euro filter smooths the gaze point and an I-DT detector turns it into *fixations* (steady looks). Only fixations drive the panel.
 5. A small state machine decides which of the 3×3 cells the panel sits in: locked while you read inside it, moves after a sustained look elsewhere, cooldown after each move, frozen if your face is lost or the panel is pinned.
 
+## Voice following
+
+1. The browser's speech recognition turns your voice into words (English). It reports partial results as you talk.
+2. The script is turned into a list of words with numbers, contractions and abbreviations spelled out, so "2026" matches "twenty twenty six".
+3. A local aligner matches the last few words you said against the script near your current place, tolerating sound-alike mishearings, skipped and ad-libbed words. A long jump needs stronger evidence than a step forward, and repeated phrases are not guessed.
+4. A microphone-level detector knows when you have stopped talking, so stray guesses from background noise are ignored.
+5. The panel scrolls so the word you are on sits at the reading line (a third of the way down by default). Gaze auto-scroll steps aside while voice is active.
+
+**Speech recognition is a browser feature.** *On-device* mode (Chrome or Edge 139 and later, one-time download of the English model) keeps your audio on your computer. *Cloud* mode sends audio to your browser maker (Google for Chrome, Microsoft for Edge) and is off unless you choose it. Without either, voice following is unavailable but everything else works.
+
 ## Privacy
 
 - The camera is processed locally by MediaPipe WASM. Video is never recorded or sent anywhere.
-- Your script, settings and calibration are stored only in your browser's `localStorage`.
+- The microphone is only used while voice following is on. Only its loudness is measured by this app; the words come from the browser's speech recognition (see above).
+- Your script, settings and calibration are stored in your browser's `localStorage`. Your slides PDF is stored in the browser's IndexedDB so the audience window can open it; *Remove slides* deletes it. Nothing is uploaded.
 - No analytics. The production build includes a Content-Security-Policy that blocks all third-party network requests, including MediaPipe's built-in usage telemetry. See [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md).
 
 ## Development
 
 ```bash
 pnpm install
-pnpm dev            # dev server (copies the MediaPipe WASM first)
+pnpm dev            # dev server (copies the MediaPipe and pdf.js assets first)
 pnpm test           # unit tests for the shared core (vitest)
 pnpm typecheck
 pnpm build          # production build in apps/web/dist
@@ -101,18 +122,23 @@ pnpm build          # production build in apps/web/dist
 Layout:
 
 ```
-packages/core/   gaze + prompter logic, no DOM (features, calibration, filters, placement, scroll, script parser)
-apps/web/        the browser app (camera, calibration UI, setup screen, presenting view)
+packages/core/   gaze + prompter + voice logic, no DOM (features, calibration, filters, placement, scroll, script parser,
+                 speech-to-script aligner, voice-activity detector)
+apps/web/        the browser app (camera, calibration UI, setup screen, presenting view,
+                 slides/ PDF + audience window, voice/ microphone + speech recognition)
 docs/            plans: web app, desktop app, voice following
 ```
 
-End-to-end smoke test (headless Chrome with a fake camera and simulated eye data; needs Python and `pip install playwright`):
+End-to-end tests (headless Chrome with a fake camera and simulated eye data; need Python and `pip install playwright reportlab`):
 
 ```bash
 pnpm build
 pnpm --filter @gazeprompter/web preview --port 4173 &
-python3 apps/web/e2e/smoke.py
+GP_URL='http://localhost:4173/?debug' python3 apps/web/e2e/smoke.py   # gaze, calibration, presenting
+python3 apps/web/e2e/slides_voice.py                                  # PDF, audience window, voice (fake recogniser)
 ```
+
+`?debug&fakevoice` swaps the real speech recogniser and microphone for ones a test drives by hand (`window.__gp.fake`).
 
 Tuning knobs (thresholds, filter strengths, dwell and cooldown times) are all in [`packages/core/src/config.ts`](packages/core/src/config.ts).
 
@@ -127,4 +153,4 @@ The app uses relative URLs, so it works from any sub-path.
 
 See [`docs/PLAN.md`](docs/PLAN.md) (web), [`docs/PLAN-voice.md`](docs/PLAN-voice.md) (voice following) and [`docs/PLAN-desktop.md`](docs/PLAN-desktop.md) (portable desktop app).
 
-Next up: PDF slides with a second-screen audience window, then Google Slides speaker-notes import, then voice following.
+Next up: try it on real faces and microphones and tune the thresholds, then Google Slides speaker-notes import, an offline speech model fallback, and optional voice-triggered slide changes.

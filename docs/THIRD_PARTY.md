@@ -2,11 +2,24 @@
 
 ## MediaPipe Face Landmarker
 
-- **Runtime:** [`@mediapipe/tasks-vision`](https://www.npmjs.com/package/@mediapipe/tasks-vision) (Apache License 2.0). Its WASM files are copied from `node_modules` into the site at dev/build time (`apps/web/scripts/copy-mediapipe.mjs`) so the app serves them itself.
+- **Runtime:** [`@mediapipe/tasks-vision`](https://www.npmjs.com/package/@mediapipe/tasks-vision) (Apache License 2.0). Its WASM files are copied from `node_modules` into the site at dev/build time (`apps/web/scripts/copy-assets.mjs`) so the app serves them itself.
 - **Model:** `face_landmarker.task` (float16), published by Google at
   `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`.
   A copy is committed at `apps/web/public/models/face_landmarker.task` so the deployed app has no external dependency. See the MediaPipe Face Landmarker model card for the model's terms and intended use.
 
+## pdf.js
+
+- [`pdfjs-dist`](https://www.npmjs.com/package/pdfjs-dist) (Apache License 2.0, Mozilla) renders the slide PDF in the browser. Its worker is bundled with the app, and its fonts, character maps and colour profiles are copied from `node_modules` into `public/pdfjs/` at dev/build time (`apps/web/scripts/copy-assets.mjs`), so nothing is fetched from another site. The PDF never leaves the browser.
+
+## Speech recognition (browser feature)
+
+Voice following uses the browser's own Web Speech API (`SpeechRecognition`); no speech library or model ships with GazePrompter.
+
+- **On-device mode** (`processLocally`, Chrome and Edge 139+): the browser downloads an English speech model once and recognises speech on the computer. Audio stays local.
+- **Cloud mode** (opt-in in the setup screen): the browser sends microphone audio to its maker's service (Google for Chrome, Microsoft for Edge), under that company's terms and privacy policy. GazePrompter shows a notice before this is used.
+
+GazePrompter itself only measures the microphone's loudness (in an AudioWorklet) to tell when you are talking, and never records audio.
+
 ### Telemetry
 
-At runtime the MediaPipe web library tries to send a small usage-telemetry request to `odml.pa.googleapis.com`. GazePrompter's production build ships a Content-Security-Policy (`connect-src 'self' blob: data:`, see `apps/web/vite.config.ts`) that blocks it, so the app makes no third-party network requests. The end-to-end smoke test (`apps/web/e2e/smoke.py`) asserts this.
+At runtime the MediaPipe web library tries to send a small usage-telemetry request to `odml.pa.googleapis.com`. GazePrompter's production build ships a Content-Security-Policy (`connect-src 'self' blob: data:`, see `apps/web/vite.config.ts`) that blocks it, so the app makes no third-party network requests. The end-to-end tests (`apps/web/e2e/smoke.py`, `slides_voice.py`) assert this. (In cloud speech mode the browser itself contacts its speech service; that traffic is not made by the page and is outside what this policy can block.)

@@ -4,5 +4,7 @@ dist/
 .DS_Store
 .vite/
 
-# MediaPipe WASM runtime is copied from node_modules at dev/build time
+# Third-party runtime assets are copied from node_modules at dev/build time
 apps/web/public/mediapipe/
+apps/web/public/pdfjs/
+apps/web/e2e-shots/

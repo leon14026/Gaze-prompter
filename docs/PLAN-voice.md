@@ -4,6 +4,8 @@ An add-on feature for both the web app (`PLAN.md`) and the desktop app (`PLAN-de
 
 English only for v1.
 
+> **Status (web v0.2):** built and tested with a *simulated* recogniser only (real speech and microphones are untested). Implemented: the script normaliser, phonetic matching, the incremental local aligner with near/far search and a repeated-phrase guard, an energy-based voice-activity detector, reading-line scrolling, `V` / `R` hotkeys, a status badge, and a "Next slide" prompt (`packages/core/src/voice/`, `apps/web/src/voice/`). Speech recognition is the browser's on-device Web Speech API (Chrome/Edge 139+) with an opt-in cloud mode. **Not built:** the offline WASM recogniser fallback (Vosk / sherpa-onnx) for other browsers and the desktop app, a neural VAD, and voice-triggered slide changes.
+
 ---
 
 ## 1. Goals and non-goals

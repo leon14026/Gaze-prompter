@@ -130,3 +130,24 @@ export function parseScript(src: string): ParsedScript {
 export function estimateMinutes(wordCount: number, wordsPerMinute = 130): number {
   return wordCount / wordsPerMinute;
 }
+
+/**
+ * Which script section goes with slide `slide` (1-based)?
+ * Uses "## Slide N" headings when the script has them; otherwise the titled sections in order.
+ * Returns null when nothing matches (the script then stays where it is).
+ */
+export function sectionForSlide(parsed: ParsedScript, slide: number): number | null {
+  const numbered = parsed.sections.filter((s) => s.slide !== null);
+  if (numbered.length > 0) return numbered.find((s) => s.slide === slide)?.index ?? null;
+  const titled = parsed.sections.filter((s) => s.title !== '');
+  return titled[slide - 1]?.index ?? null;
+}
+
+/** The slide a section belongs to (the inverse of sectionForSlide), or null. */
+export function slideForSection(parsed: ParsedScript, sectionIndex: number): number | null {
+  const sec = parsed.sections[sectionIndex];
+  if (!sec) return null;
+  if (parsed.sections.some((s) => s.slide !== null)) return sec.slide;
+  if (sec.title === '') return null;
+  return parsed.sections.filter((s) => s.title !== '').findIndex((s) => s.index === sectionIndex) + 1;
+}

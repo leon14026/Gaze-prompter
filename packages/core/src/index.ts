@@ -8,3 +8,8 @@ export * from './gaze/calibration';
 export * from './prompter/placement';
 export * from './prompter/scroll';
 export * from './prompter/script';
+export * from './voice/normalize';
+export * from './voice/phonetic';
+export * from './voice/scriptIndex';
+export * from './voice/aligner';
+export * from './voice/vad';

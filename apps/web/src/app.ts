@@ -7,12 +7,16 @@ import {
   SETTING_LIMITS,
   estimateMinutes,
   parseScript,
+  sectionForSlide,
   type PrompterSettings,
 } from '@gazeprompter/core';
 import { enterFullscreen, h, leaveFullscreen, settleViewport } from './dom';
 import { runCalibration } from './calibrate';
 import { startPresenting, type ExitReason, type PresentHandle } from './present';
 import { SAMPLE_SCRIPT } from './sample';
+import { SlideDeck } from './slides/pdf';
+import { clearDeck, loadDeck, saveDeck } from './slides/store';
+import { SlideLink, openAudienceWindow } from './slides/sync';
 import {
   clearCalibration,
   loadCalibration,
@@ -24,6 +28,10 @@ import {
   type StoredCalibration,
 } from './storage';
 import { GazeTracker, type GazeFrame } from './tracker';
+import { createVoiceCheck } from './voice/check';
+import { useFakeVoice } from './voice/session';
+
+const MAX_PDF_BYTES = 200_000_000;
 
 type ChipTone = 'ok' | 'warn' | 'bad' | 'idle';
 
@@ -38,6 +46,8 @@ export function mountApp(root: HTMLElement): void {
   let calibration: StoredCalibration | null = loadCalibration();
   let presenting: PresentHandle | null = null;
   let busy = false; // calibrating or starting
+  let deck: SlideDeck | null = null;
+  const link = new SlideLink();
 
   /* ------------------------------------------------------------------ */
   /* Setup screen elements                                              */
@@ -65,6 +75,29 @@ export function mountApp(root: HTMLElement): void {
   const loadFileBtn = h('button', { class: 'btn small', type: 'button' }, 'Load a file…');
   const sampleBtn = h('button', { class: 'btn small ghost', type: 'button' }, 'Use sample script');
 
+  // Slides
+  const pdfInput = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true });
+  const pdfLoadBtn = h('button', { class: 'btn small', type: 'button' }, 'Load slides (PDF)…');
+  const pdfRemoveBtn = h('button', { class: 'btn small ghost', type: 'button', hidden: true }, 'Remove slides');
+  const pdfInfo = h('p', { class: 'muted' });
+  const pdfCheck = h('p', { class: 'status' });
+  const pdfThumb = h('canvas', { class: 'pdf-thumb', hidden: true, 'aria-label': 'First slide preview' });
+  const audBtn = h('button', { class: 'btn small', type: 'button' }, 'Open audience window');
+  const audChip = h('span', { class: 'chip idle' }, 'Audience window: not open');
+  const audStatus = h('p', { class: 'status', 'aria-live': 'polite' });
+  const slidesBox = h('div', { class: 'slides-box', hidden: true }, pdfThumb, h('div', null, pdfInfo, pdfCheck));
+
+  // Voice
+  const voiceToggle = h('input', { type: 'checkbox' });
+  const engineDevice = h('input', { type: 'radio', name: 'voice-engine', value: 'on-device' });
+  const engineCloud = h('input', { type: 'radio', name: 'voice-engine', value: 'cloud' });
+  const cloudNote = h(
+    'p',
+    { class: 'notice', hidden: true },
+    'Cloud mode sends your microphone audio to your browser maker’s speech service (Google for Chrome, Microsoft for Edge) while you present. On-device mode keeps it on this computer.',
+  );
+  const voiceCheck = createVoiceCheck(() => settings);
+
   // Calibration
   const calibButton = h('button', { class: 'btn primary', type: 'button' }, 'Calibrate (full screen)');
   const startButton = h('button', { class: 'btn primary big', type: 'button' }, 'Start presenting');
@@ -78,7 +111,7 @@ export function mountApp(root: HTMLElement): void {
     h(
       'header',
       { class: 'hero' },
-      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.1 early preview')),
+      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.2 early preview')),
       h(
         'p',
         { class: 'lede' },
@@ -112,7 +145,42 @@ export function mountApp(root: HTMLElement): void {
     h(
       'section',
       { class: 'card' },
-      h('h2', null, h('span', { class: 'step' }, '3'), 'Calibrate, then present'),
+      h('h2', null, h('span', { class: 'step' }, '3'), 'Slides ', h('span', { class: 'optional' }, 'optional')),
+      h(
+        'p',
+        { class: 'muted' },
+        'Load your slides as a PDF (in Google Slides: File → Download → PDF). You see the current and next slide here, the audience sees the current one in a second window, and the script jumps to each slide’s part. Slides stay in this browser.',
+      ),
+      h('div', { class: 'row' }, pdfLoadBtn, pdfRemoveBtn, pdfInput),
+      slidesBox,
+      h('div', { class: 'row' }, audBtn, audChip),
+      audStatus,
+    ),
+
+    h(
+      'section',
+      { class: 'card' },
+      h('h2', null, h('span', { class: 'step' }, '4'), 'Voice ', h('span', { class: 'optional' }, 'optional')),
+      h(
+        'p',
+        { class: 'muted' },
+        'The script follows what you say, English only. It stops when you stop, and finds your place again if you skip ahead or ad-lib. Needs Chrome or Edge.',
+      ),
+      h('label', { class: 'setting toggle' }, voiceToggle, h('span', null, 'Follow my voice while presenting')),
+      h(
+        'div',
+        { class: 'radio-group', role: 'radiogroup', 'aria-label': 'Speech recognition' },
+        h('label', { class: 'setting toggle' }, engineDevice, h('span', null, 'On-device (private, recommended)')),
+        h('label', { class: 'setting toggle' }, engineCloud, h('span', null, 'Cloud (works in more browsers)')),
+      ),
+      cloudNote,
+      voiceCheck.el,
+    ),
+
+    h(
+      'section',
+      { class: 'card' },
+      h('h2', null, h('span', { class: 'step' }, '5'), 'Calibrate, then present'),
       h(
         'p',
         { class: 'muted' },
@@ -166,7 +234,7 @@ export function mountApp(root: HTMLElement): void {
       return h('label', { class: 'setting' }, h('span', null, label), input, out);
     };
 
-    const toggle = (label: string, key: 'gazeScroll' | 'showGazeDot' | 'showHud'): HTMLElement => {
+    const toggle = (label: string, key: 'gazeScroll' | 'showGazeDot' | 'showHud' | 'dimSpoken'): HTMLElement => {
       const input = h('input', { type: 'checkbox' });
       input.checked = settings[key];
       input.addEventListener('change', () => {
@@ -176,12 +244,32 @@ export function mountApp(root: HTMLElement): void {
       return h('label', { class: 'setting toggle' }, input, h('span', null, label));
     };
 
+    const sensitivity = (): HTMLElement => {
+      const sel = h('select', null);
+      const options: [PrompterSettings['followSensitivity'], string][] = [
+        ['low', 'Careful: only jumps when sure'],
+        ['medium', 'Balanced'],
+        ['high', 'Eager: follows ad-libs quickly'],
+      ];
+      for (const [value, label] of options) sel.appendChild(h('option', { value }, label));
+      sel.value = settings.followSensitivity;
+      sel.addEventListener('change', () => {
+        settings = { ...settings, followSensitivity: sel.value as PrompterSettings['followSensitivity'] };
+        persist();
+      });
+      return h('label', { class: 'setting' }, h('span', null, 'Voice following sensitivity'), sel);
+    };
+
     rows.push(
       slider('Text size', 'fontSize', 2, (v) => `${v}px`),
       slider('Panel width', 'panelWidth', 0.01, (v) => `${Math.round(v * 100)}%`),
       slider('Panel height', 'panelHeight', 0.01, (v) => `${Math.round(v * 100)}%`),
       slider('Panel opacity', 'panelOpacity', 0.02, (v) => `${Math.round(v * 100)}%`),
       slider('Look-away time before the panel moves', 'dwellMs', 50, (v) => `${(v / 1000).toFixed(2)}s`),
+      slider('Reading line (voice)', 'readingLine', 0.01, (v) => `${Math.round(v * 100)}% from the top`),
+      slider('Wait after I stop talking (voice)', 'stopDelayMs', 50, (v) => `${(v / 1000).toFixed(2)}s`),
+      sensitivity(),
+      toggle('Dim words I have already said', 'dimSpoken'),
       toggle('Scroll automatically as I read', 'gazeScroll'),
       toggle('Show the gaze dot (for testing)', 'showGazeDot'),
       toggle('Show the status line', 'showHud'),
@@ -194,6 +282,7 @@ export function mountApp(root: HTMLElement): void {
       const fresh = buildSettings();
       settingsEl.replaceWith(fresh);
       settingsEl = fresh;
+      syncVoiceCard();
     });
 
     return h('details', { class: 'card settings' }, h('summary', null, 'Settings'), ...rows, h('div', { class: 'row' }, reset));
@@ -256,6 +345,165 @@ export function mountApp(root: HTMLElement): void {
             : ''
       : '';
   }
+
+  // Voice ------------------------------------------------------------
+  function syncVoiceCard(): void {
+    voiceToggle.checked = settings.voiceFollow;
+    engineDevice.checked = settings.voiceEngine === 'on-device';
+    engineCloud.checked = settings.voiceEngine === 'cloud';
+    cloudNote.hidden = settings.voiceEngine !== 'cloud';
+    voiceCheck.refresh();
+  }
+  voiceToggle.addEventListener('change', () => {
+    settings = { ...settings, voiceFollow: voiceToggle.checked };
+    saveSettings(settings);
+  });
+  for (const input of [engineDevice, engineCloud]) {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
+      settings = { ...settings, voiceEngine: input.value === 'cloud' ? 'cloud' : 'on-device' };
+      saveSettings(settings);
+      cloudNote.hidden = settings.voiceEngine !== 'cloud';
+      voiceCheck.stop();
+      voiceCheck.refresh();
+    });
+  }
+  syncVoiceCard();
+
+  // Slides -----------------------------------------------------------
+  function refreshSlides(): void {
+    const has = deck !== null;
+    pdfRemoveBtn.hidden = !has;
+    slidesBox.hidden = !has;
+    audBtn.disabled = !has;
+    pdfLoadBtn.textContent = has ? 'Replace slides…' : 'Load slides (PDF)…';
+    if (!deck) {
+      pdfInfo.textContent = '';
+      pdfCheck.textContent = '';
+      pdfCheck.className = 'status';
+      return;
+    }
+    const n = deck.pageCount;
+    pdfInfo.textContent = `${deck.name} · ${n} slide${n === 1 ? '' : 's'}`;
+
+    const parsed = parseScript(scriptText);
+    const marked = parsed.sections.some((sec) => sec.slide !== null || sec.title !== '');
+    let matched = 0;
+    for (let p = 1; p <= n; p++) if (sectionForSlide(parsed, p) !== null) matched++;
+    const beyond = parsed.sections.filter((sec) => sec.slide !== null && sec.slide > n).length;
+
+    let text: string;
+    let tone = 'status';
+    if (!marked) {
+      text = 'Tip: put “## Slide 1”, “## Slide 2”… headings in your script so it jumps with your slides.';
+    } else if (beyond > 0) {
+      text = `Your script has ${beyond} section${beyond === 1 ? '' : 's'} for slides past the end (the PDF has ${n} pages).`;
+      tone = 'status warn';
+    } else if (matched === n) {
+      text = '✓ Every slide has a matching part in your script.';
+    } else {
+      text = `${matched} of ${n} slides have a matching part in your script. The script stays put on the others.`;
+      tone = 'status warn';
+    }
+    pdfCheck.textContent = text;
+    pdfCheck.className = tone;
+  }
+
+  async function drawThumb(): Promise<void> {
+    if (!deck) return;
+    const d = deck;
+    try {
+      await d.renderFit(1, pdfThumb, 320, 180);
+      pdfThumb.hidden = deck !== d;
+    } catch {
+      pdfThumb.hidden = true;
+    }
+  }
+
+  function adoptDeck(next: SlideDeck | null): void {
+    const old = deck;
+    deck = next;
+    old?.destroy();
+    pdfThumb.hidden = true;
+    refreshSlides();
+    void drawThumb();
+    void pollAudience();
+  }
+
+  pdfLoadBtn.addEventListener('click', () => pdfInput.click());
+  pdfInput.addEventListener('change', async () => {
+    const file = pdfInput.files?.[0];
+    pdfInput.value = '';
+    if (!file) return;
+    if (file.size > MAX_PDF_BYTES) {
+      showNotice('That PDF is larger than 200 MB. Export it again with smaller images.');
+      return;
+    }
+    showNotice(null);
+    audStatus.textContent = '';
+    pdfInfo.textContent = 'Opening…';
+    slidesBox.hidden = false;
+    try {
+      const data = await file.arrayBuffer();
+      const id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const next = await SlideDeck.open(data, file.name, id);
+      try {
+        await saveDeck({ id, name: file.name, data, savedAt: Date.now() });
+      } catch {
+        showNotice('The slides work here, but this browser would not store them, so the audience window cannot open them (private mode or no space).');
+      }
+      adoptDeck(next);
+    } catch (e) {
+      showNotice(e instanceof Error ? e.message : 'Could not open that PDF.');
+      refreshSlides();
+    }
+  });
+
+  pdfRemoveBtn.addEventListener('click', () => {
+    void clearDeck().catch(() => undefined);
+    adoptDeck(null);
+    audStatus.textContent = '';
+  });
+
+  audBtn.addEventListener('click', async () => {
+    if (!deck) return;
+    audStatus.textContent = 'Opening…';
+    const { win, placed } = await openAudienceWindow();
+    if (!win) {
+      audStatus.textContent = 'Your browser blocked the new window. Allow pop-ups for this site, then try again.';
+      return;
+    }
+    audStatus.textContent = placed
+      ? 'Opened on your other screen. Click that window and press F for full screen.'
+      : 'Opened. Drag that window onto the projector or second screen, click it and press F for full screen.';
+    void pollAudience();
+  });
+
+  async function pollAudience(): Promise<void> {
+    if (!deck || presenting) return;
+    const ok = await link.ping(600);
+    audChip.className = `chip ${ok ? 'ok' : 'idle'}`;
+    audChip.textContent = ok ? 'Audience window: connected' : 'Audience window: not open';
+  }
+  window.setInterval(() => {
+    if (!setupEl.hidden) void pollAudience();
+  }, 2500);
+
+  // A fresh audience window asks for the current slide; before presenting, that is the first one.
+  link.on((m) => {
+    if (m.type === 'hello' && deck && !presenting) {
+      link.send({ type: 'state', deckId: deck.id, page: 1, black: false });
+      void pollAudience();
+    }
+  });
+
+  // Slides saved last time.
+  void loadDeck()
+    .then((stored) => (stored ? SlideDeck.open(stored.data, stored.name, stored.id) : null))
+    .then((d) => {
+      if (d) adoptDeck(d);
+    })
+    .catch(() => undefined);
 
   // Camera -----------------------------------------------------------
   camButton.addEventListener('click', async () => {
@@ -338,6 +586,7 @@ export function mountApp(root: HTMLElement): void {
   textarea.addEventListener('input', () => {
     scriptText = textarea.value;
     refresh();
+    refreshSlides();
     window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => saveScript(scriptText), 400);
   });
@@ -360,6 +609,7 @@ export function mountApp(root: HTMLElement): void {
       showNotice('Could not read that file.');
     }
     refresh();
+    refreshSlides();
   });
 
   sampleBtn.addEventListener('click', () => {
@@ -367,6 +617,7 @@ export function mountApp(root: HTMLElement): void {
     textarea.value = scriptText;
     saveScript(scriptText);
     refresh();
+    refreshSlides();
   });
 
   // Calibration ------------------------------------------------------
@@ -431,11 +682,14 @@ export function mountApp(root: HTMLElement): void {
     }
     if (!fs) showNotice('Full screen was blocked, so gaze positions may be off. Allow full screen for best results.');
 
+    voiceCheck.stop();
     setupEl.hidden = true;
     presenting = startPresenting(root, {
       tracker,
       model: calibration.model,
       script: parseScript(scriptText),
+      deck,
+      link,
       settings,
       onSettingsChange: (s: PrompterSettings) => {
         settings = s;
@@ -452,6 +706,7 @@ export function mountApp(root: HTMLElement): void {
     presenting = null;
     setupEl.hidden = false;
     busy = false;
+    void pollAudience();
 
     if (reason === 'recalibrate') {
       // Already fullscreen from presenting; go straight to calibration.
@@ -465,9 +720,21 @@ export function mountApp(root: HTMLElement): void {
   }
 
   // Developer hook for end-to-end tests: open the page with ?debug to reach the tracker from the console.
-  if (new URLSearchParams(window.location.search).has('debug')) {
-    (window as unknown as { __gp: { tracker: GazeTracker } }).__gp = { tracker };
+  // Add &fakevoice to drive the speech recogniser and microphone level by hand.
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('debug')) {
+    const hook: Record<string, unknown> = { tracker };
+    if (params.has('fakevoice')) {
+      const fv = useFakeVoice();
+      hook.fake = {
+        say: (words: string[], final = false) => fv.engine.say(words, final),
+        level: (db: number) => fv.levels.push(db),
+        fail: (message: string) => fv.engine.fail(message),
+      };
+    }
+    (window as unknown as { __gp: Record<string, unknown> }).__gp = hook;
   }
 
   refresh();
+  refreshSlides();
 }

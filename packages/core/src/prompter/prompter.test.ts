@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PlacementEngine, panelRectForZone } from './placement';
 import { GazeScroller } from './scroll';
-import { countWords, estimateMinutes, parseInline, parseScript } from './script';
+import { countWords, estimateMinutes, parseInline, parseScript, sectionForSlide, slideForSection } from './script';
 import { zoneCell, zoneName, zoneOf } from '../geometry';
 
 const VP = { w: 1920, h: 1080 };
@@ -250,5 +250,29 @@ More text.`;
     expect(countWords('## Slide 1\nHello **big** world [PAUSE]\n- one two')).toBe(5);
     expect(countWords("don't stop")).toBe(2);
     expect(estimateMinutes(260)).toBeCloseTo(2);
+  });
+});
+
+describe('slides and script sections', () => {
+  it('matches "## Slide N" headings to slide numbers, in any order', () => {
+    const p = parseScript('Intro words\n\n## Slide 2\nsecond\n\n## Slide 1\nfirst\n\n## Slide 5\nfifth');
+    expect(sectionForSlide(p, 1)).toBe(2);
+    expect(sectionForSlide(p, 2)).toBe(1);
+    expect(sectionForSlide(p, 5)).toBe(3);
+    expect(sectionForSlide(p, 3)).toBeNull();
+    expect(slideForSection(p, 3)).toBe(5);
+    expect(slideForSection(p, 0)).toBeNull();
+  });
+
+  it('falls back to titled sections in order when headings are not numbered', () => {
+    const p = parseScript('## Welcome\nhi\n\n## The plan\nplan\n\n## Wrap up\nbye');
+    expect(sectionForSlide(p, 1)).toBe(0);
+    expect(sectionForSlide(p, 3)).toBe(2);
+    expect(sectionForSlide(p, 4)).toBeNull();
+    expect(slideForSection(p, 1)).toBe(2);
+  });
+
+  it('returns null for a script with no sections', () => {
+    expect(sectionForSlide(parseScript(''), 1)).toBeNull();
   });
 });

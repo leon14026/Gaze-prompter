@@ -20,6 +20,18 @@ export interface PrompterSettings {
   showGazeDot: boolean;
   /** Show the small status readout. */
   showHud: boolean;
+  /** Scroll the script by following your voice instead of your gaze. */
+  voiceFollow: boolean;
+  /** 'on-device' keeps audio on this computer. 'cloud' uses the browser maker's speech service. */
+  voiceEngine: 'on-device' | 'cloud';
+  /** Where the word you are saying sits in the panel (fraction from the top). */
+  readingLine: number;
+  /** Quiet for this long and the script stops (ms). */
+  stopDelayMs: number;
+  /** How readily the script jumps or moves on weak evidence. */
+  followSensitivity: 'low' | 'medium' | 'high';
+  /** Dim the words you have already said. */
+  dimSpoken: boolean;
 }
 
 export const DEFAULT_SETTINGS: PrompterSettings = {
@@ -31,6 +43,12 @@ export const DEFAULT_SETTINGS: PrompterSettings = {
   gazeScroll: true,
   showGazeDot: false,
   showHud: true,
+  voiceFollow: false,
+  voiceEngine: 'on-device',
+  readingLine: 0.33,
+  stopDelayMs: 300,
+  followSensitivity: 'medium',
+  dimSpoken: true,
 };
 
 export const SETTING_LIMITS = {
@@ -39,6 +57,8 @@ export const SETTING_LIMITS = {
   panelHeight: { min: 0.25, max: 0.8 },
   panelOpacity: { min: 0.3, max: 1 },
   dwellMs: { min: 300, max: 1500 },
+  readingLine: { min: 0.2, max: 0.5 },
+  stopDelayMs: { min: 200, max: 800 },
 } as const;
 
 /** Merge possibly-partial/untrusted stored settings into a valid settings object. */
@@ -53,8 +73,12 @@ export function sanitizeSettings(input: unknown): PrompterSettings {
       out[key] = Math.min(max, Math.max(min, v));
     }
   }
-  for (const key of ['gazeScroll', 'showGazeDot', 'showHud'] as const) {
+  for (const key of ['gazeScroll', 'showGazeDot', 'showHud', 'voiceFollow', 'dimSpoken'] as const) {
     if (typeof src[key] === 'boolean') out[key] = src[key] as boolean;
+  }
+  if (src.voiceEngine === 'on-device' || src.voiceEngine === 'cloud') out.voiceEngine = src.voiceEngine;
+  if (src.followSensitivity === 'low' || src.followSensitivity === 'medium' || src.followSensitivity === 'high') {
+    out.followSensitivity = src.followSensitivity;
   }
   return out;
 }
