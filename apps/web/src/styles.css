@@ -1133,3 +1133,17 @@ summary:focus-visible {
   align-items: center;
   gap: 8px;
 }
+
+.record-card input[type='text'] {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+a.btn {
+  text-decoration: none;
+}

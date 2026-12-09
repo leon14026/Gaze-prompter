@@ -14,6 +14,7 @@ import {
 } from '@gazeprompter/core';
 import { enterFullscreen, h, leaveFullscreen, settleViewport } from './dom';
 import { runCalibration } from './calibrate';
+import { runRecording, type Recording } from './record';
 import { startPresenting, type ExitReason, type PresentHandle } from './present';
 import { SAMPLE_SCRIPT } from './sample';
 import { SlideDeck } from './slides/pdf';
@@ -127,7 +128,7 @@ export function mountApp(root: HTMLElement): void {
     h(
       'header',
       { class: 'hero' },
-      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.4 early preview')),
+      h('h1', null, 'GazePrompter', h('span', { class: 'version' }, 'v0.5 early preview')),
       h(
         'p',
         { class: 'lede' },
@@ -233,7 +234,49 @@ export function mountApp(root: HTMLElement): void {
     ),
   );
   let settingsEl = buildSettings();
-  setupEl.append(settingsEl, footer);
+  setupEl.append(settingsEl);
+
+  // Training-data recorder: only with ?collect in the address (see ml/README.md).
+  const urlParams = new URLSearchParams(location.search);
+  const collectMode = urlParams.has('collect');
+  const recPerson = h('input', { type: 'text', placeholder: 'Who is this? (initials)', maxlength: 24 });
+  const recNotes = h('input', { type: 'text', placeholder: 'Lighting, glasses, camera position…', maxlength: 160 });
+  const recConsent = h('input', { type: 'checkbox' });
+  const recBtn = h('button', { class: 'btn primary', type: 'button' }, 'Record a session (about 2 minutes)');
+  const recStatus = h('p', { class: 'status', 'aria-live': 'polite' });
+  const recDownload = h('a', { class: 'btn small', hidden: true }, 'Download again');
+  let lastRecording: Recording | null = null;
+  if (collectMode) {
+    setupEl.append(
+      h(
+        'section',
+        { class: 'card record-card' },
+        h('h2', null, 'Training data for the gaze model'),
+        h(
+          'p',
+          { class: 'muted' },
+          'Records small grayscale pictures of your eyes (60×36 pixels each), the face-tracking numbers and where you were looking, while you click dots, follow a dot and move your head. Nothing is uploaded: you get a .zip file and decide where it goes.',
+        ),
+        h(
+          'p',
+          { class: 'muted small' },
+          'Record several sessions: different times of day, lamps on and off, glasses on and off, sitting closer and further. Keep the files private (not in the public GitHub repo).',
+        ),
+        h('div', { class: 'row' }, recPerson, recNotes),
+        h(
+          'label',
+          { class: 'setting toggle' },
+          recConsent,
+          h('span', null, 'The person being recorded agrees to this recording and to it being used to train the model.'),
+        ),
+        h('div', { class: 'row' }, recBtn, recDownload),
+        recStatus,
+      ),
+    );
+    recConsent.addEventListener('change', () => refresh());
+    recBtn.addEventListener('click', () => void doRecord());
+  }
+  setupEl.append(footer);
 
   // Hidden-but-rendered holder for the camera <video> (some browsers stop frame delivery for display:none).
   const camHolder = h('div', { class: 'cam-holder' }, tracker.video);
@@ -369,6 +412,7 @@ export function mountApp(root: HTMLElement): void {
     preview.hidden = !cameraOn;
 
     calibButton.disabled = busy || !cameraOn;
+    recBtn.disabled = busy || !cameraOn || !recConsent.checked;
     forgetCalib.hidden = !calibration;
 
     if (calibration) {
@@ -842,6 +886,46 @@ export function mountApp(root: HTMLElement): void {
     }
   }
   calibButton.addEventListener('click', () => void doCalibrate());
+
+  async function doRecord(): Promise<void> {
+    if (busy || tracker.status !== 'running' || !recConsent.checked) return;
+    busy = true;
+    showNotice(null);
+    refresh();
+    const fs = await enterFullscreen();
+    setupEl.hidden = true;
+    try {
+      const rec = await runRecording(tracker, root, {
+        quick: urlParams.get('collect') === 'quick',
+        person: recPerson.value,
+        notes: recNotes.value,
+      });
+      if (!rec) {
+        recStatus.textContent = 'Stopped. Nothing was saved.';
+      } else {
+        lastRecording = rec;
+        const url = URL.createObjectURL(rec.zip);
+        recDownload.setAttribute('href', url);
+        recDownload.setAttribute('download', rec.fileName);
+        recDownload.hidden = false;
+        recDownload.click();
+        const mb = (rec.zip.size / 1e6).toFixed(1);
+        recStatus.textContent =
+          rec.framesWithEyes < rec.frames * 0.5
+            ? `Recorded ${rec.frames} frames in ${rec.seconds} s, but your eyes were only seen in ${rec.framesWithEyes}. Check the light on your face and record again. (${rec.fileName}, ${mb} MB)`
+            : `Saved ${rec.fileName}: ${rec.framesWithEyes} frames with eyes in ${rec.seconds} s (${mb} MB). Thank you! Another session in different light helps most.`;
+      }
+      if (!fs) showNotice('Full screen was blocked. Recording in a window still works.');
+    } catch (e) {
+      showNotice(e instanceof Error ? e.message : 'Recording failed.');
+    } finally {
+      await leaveFullscreen();
+      setupEl.hidden = false;
+      busy = false;
+      refresh();
+    }
+  }
+  void lastRecording;
 
   // Presenting -------------------------------------------------------
   async function doPresent(): Promise<void> {

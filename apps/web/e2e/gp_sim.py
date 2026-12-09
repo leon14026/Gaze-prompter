@@ -44,8 +44,13 @@ SIM = """
         pitch += 0.8 * (v.y - 0.5) * fovY;
       }
     }
+    // Eye positions in the camera image (person's right eye on the image left), moving a little with the head.
+    const sx = 0.5 - 0.35 * yaw, sy = 0.45 + 0.3 * pitch;
+    const iris = (v.x - 0.5) * 0.012;
+    const marks = [[sx - 0.07 + iris, sy], [sx + 0.07 + iris, sy], [sx - 0.1, sy], [sx - 0.04, sy], [sx + 0.04, sy], [sx + 0.1, sy]]
+      .map(([x, y]) => ({x, y}));
     window.__gp.tracker.inject({t: performance.now(), status: 'ok', features: window.__synth(v.x + v.dx, v.y + v.dy, yaw, pitch),
-                                interOcular: 0.2, marks: null});
+                                interOcular: 0.2, marks});
   }, 33);
 })();
 """

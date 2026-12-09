@@ -4,6 +4,7 @@
  */
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { GAZE, extractFeatures, type FeatureStatus } from '@gazeprompter/core';
+import { cropEyes } from './eyecrop';
 
 export interface NormPoint {
   x: number;
@@ -19,6 +20,10 @@ export interface GazeFrame {
   interOcular: number;
   /** Iris centres and eye corners (normalised image coords) for the preview overlay. */
   marks: NormPoint[] | null;
+  /** Head pose (4x4 matrix, column-major), when the face model gives one. */
+  pose?: number[] | null;
+  /** Grayscale eye crops (see eyecrop.ts), only while `captureEyes` is on. */
+  eyes?: Uint8Array | null;
 }
 
 export type TrackerStatus = 'idle' | 'starting' | 'running' | 'error';
@@ -68,6 +73,8 @@ export class GazeTracker {
   /** Mean luma of the camera image, 0..255. */
   brightness = 128;
   lastFrame: GazeFrame | null = null;
+  /** Cut eye crops from each frame (training-data recorder only). */
+  captureEyes = false;
 
   private stream: MediaStream | null = null;
   private landmarker: FaceLandmarker | null = null;
@@ -260,7 +267,11 @@ export class GazeTracker {
           features: r.features,
           interOcular: r.interOcular,
           marks: [marks[468], marks[473], marks[33], marks[133], marks[362], marks[263]].map((p) => ({ x: p.x, y: p.y })),
+          pose: matrix ? Array.from(matrix) : null,
         };
+        if (this.captureEyes && frame.marks && r.status === 'ok') {
+          frame.eyes = cropEyes(this.video, this.video.videoWidth, this.video.videoHeight, frame.marks);
+        }
       }
     } catch (e) {
       this.consecutiveErrors++;
@@ -286,6 +297,10 @@ export class GazeTracker {
 
   /** Push a frame to subscribers as if it came from the camera. Used by the end-to-end tests. */
   inject(frame: GazeFrame): void {
+    // Tests send eye positions; crop from whatever the (fake) camera shows, so the recorder path runs.
+    if (this.captureEyes && frame.marks && frame.status === 'ok' && !frame.eyes && this.video.videoWidth) {
+      frame = { ...frame, eyes: cropEyes(this.video, this.video.videoWidth, this.video.videoHeight, frame.marks) };
+    }
     this.lastFrame = frame;
     this.dispatch(frame);
   }

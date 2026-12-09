@@ -36,13 +36,16 @@ function ease(u: number): number {
  * The path: a zigzag across the top, middle and bottom of the screen, close to the edges,
  * then back through the middle to the top centre (where the panel usually sits).
  */
-export function makeDotPath(aspect: number, opts: { margin?: number; speed?: number; pauseMs?: number } = {}): DotPath {
+export function makeDotPath(
+  aspect: number,
+  opts: { margin?: number; speed?: number; pauseMs?: number; points?: [number, number][] } = {},
+): DotPath {
   const m = opts.margin ?? PURSUIT.margin;
   const speed = opts.speed ?? PURSUIT.speedWidthsPerSec;
   const pauseMs = opts.pauseMs ?? PURSUIT.pauseMs;
   const a = m;
   const z = 1 - m;
-  const pts: [number, number][] = [
+  const pts: [number, number][] = opts.points ?? [
     [a, a], [z, a], [z, 0.5], [a, 0.5], [a, z], [z, z], [0.5, 0.5], [0.5, a],
   ];
   const legs: PathLeg[] = [];

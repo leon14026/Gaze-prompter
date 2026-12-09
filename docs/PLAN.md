@@ -124,7 +124,8 @@ Likely causes, found in the v0.2 code:
 
 Simulated result (unit test with a head+eye model, not a real person): after about 4° of head turn, the old calibration's error was 7.3% of screen width and the new one's 1.0%. Real numbers need testing on real faces.
 
-**Planned: learned gaze model (step 5, later).**
+**Learned gaze model (step 5): data collection built in v0.5, training next.** Data comes from our own recordings (the app's `?collect` recorder); public datasets are non-commercial and only for experiments. Details, format and licences: `ml/README.md`.
+
 - Replace or complement the hand-made eye features with a small neural network that reads eye-region crops (and head pose) and outputs a gaze direction; the existing calibration then maps that direction to the screen. Appearance-based models cope better with lighting, glasses and head movement than iris-landmark geometry.
 - Candidates to evaluate: L2CS-Net, models trained on ETH-XGaze / GazeCapture / MPIIFaceGaze, or a WebGazer-style ridge regression on eye-patch pixels as a cheap baseline. Check each model's **licence** (several datasets are research-only) before shipping weights.
 - Runtime: ONNX Runtime Web or TensorFlow.js with WebGPU/WebGL, eye crops from the MediaPipe landmarks, about 5–10 ms per frame on a laptop GPU budget; fall back to the current model on slow machines.

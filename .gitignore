@@ -9,3 +9,7 @@ apps/web/public/mediapipe/
 apps/web/public/pdfjs/
 apps/web/e2e-shots/
 __pycache__/
+
+# Training data: never commit recordings of people's eyes
+ml/data/
+*.zip
