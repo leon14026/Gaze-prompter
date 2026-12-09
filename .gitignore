@@ -13,3 +13,5 @@ __pycache__/
 # Training data: never commit recordings of people's eyes
 ml/data/
 *.zip
+
+ml/runs/

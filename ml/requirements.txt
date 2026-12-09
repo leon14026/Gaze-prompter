@@ -1,0 +1,8 @@
+numpy
+pillow
+opencv-python-headless
+mediapipe
+torch
+onnx
+onnxruntime
+playwright  # only for tests/crop_parity.py

@@ -11,6 +11,12 @@
 
 - [`pdfjs-dist`](https://www.npmjs.com/package/pdfjs-dist) (Apache License 2.0, Mozilla) renders the slide PDF in the browser. Its worker is bundled with the app, and its fonts, character maps and colour profiles are copied from `node_modules` into `public/pdfjs/` at dev/build time (`apps/web/scripts/copy-assets.mjs`), so nothing is fetched from another site. The PDF never leaves the browser.
 
+## Columbia Gaze Data Set (training data, not shipped)
+
+- **Use:** pretraining the learned gaze model (`ml/`). The images are never included in the app or the repo.
+- **Terms:** non-commercial use only. Citation: B.A. Smith, Q. Yin, S.K. Feiner and S.K. Nayar, "Gaze Locking: Passive Eye Contact Detection for Human–Object Interaction", ACM UIST 2013.
+- A model trained on it is released under CC BY-NC-SA 4.0 with this credit.
+
 ## fflate
 
 - **Use:** unzipping `.pptx` files in the browser to read speaker notes (`apps/web/src/slides/pptx.ts`). Only the XML parts are extracted; nothing in the file is run.

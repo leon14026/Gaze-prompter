@@ -15,6 +15,7 @@ import {
 import { enterFullscreen, h, leaveFullscreen, settleViewport } from './dom';
 import { runCalibration } from './calibrate';
 import { runRecording, type Recording } from './record';
+import { cropEyes } from './eyecrop';
 import { startPresenting, type ExitReason, type PresentHandle } from './present';
 import { SAMPLE_SCRIPT } from './sample';
 import { SlideDeck } from './slides/pdf';
@@ -996,7 +997,7 @@ export function mountApp(root: HTMLElement): void {
   // Add &fakevoice to drive the speech recogniser and microphone level by hand.
   const params = new URLSearchParams(window.location.search);
   if (params.has('debug')) {
-    const hook: Record<string, unknown> = { tracker };
+    const hook: Record<string, unknown> = { tracker, cropEyes };
     if (params.has('fakevoice')) {
       const fv = useFakeVoice();
       hook.fake = {
