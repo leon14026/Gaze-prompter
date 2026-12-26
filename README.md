@@ -167,3 +167,7 @@ The app uses relative URLs, so it works from any sub-path.
 See [`docs/PLAN.md`](docs/PLAN.md) (web), [`docs/PLAN-voice.md`](docs/PLAN-voice.md) (voice following) and [`docs/PLAN-desktop.md`](docs/PLAN-desktop.md) (portable desktop app).
 
 Next up: try v0.3 tracking on real faces and tune it, then a learned gaze model (see PLAN.md §4.6), one-click Google Drive import and an offline speech model fallback.
+
+## Licence
+
+GazePrompter's own code is under the [MIT licence](LICENSE): use it, change it and share it, and keep the copyright notice. The libraries, fonts and face model it uses keep their own licences. See [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md).

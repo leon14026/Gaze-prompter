@@ -2,6 +2,7 @@
   "name": "gaze-prompter",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Eye-tracking teleprompter for presentations. The script appears where you look.",
   "packageManager": "pnpm@10.28.0",
