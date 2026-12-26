@@ -231,6 +231,8 @@ export function mountApp(root: HTMLElement): void {
       'p',
       null,
       h('a', { href: 'https://github.com/leon14026/Gaze-prompter', target: '_blank', rel: 'noopener' }, 'Source on GitHub'),
+      ' | ',
+      h('a', { href: './licences.html', target: '_blank', rel: 'noopener' }, 'Licences'),
     ),
   );
   let settingsEl = buildSettings();

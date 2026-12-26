@@ -1,5 +1,7 @@
 # Third-party components
 
+The site serves the licence texts of everything below, listed on its *Licences* page (`apps/web/public/licences.html`, linked from the footer). `apps/web/scripts/copy-assets.mjs` copies the texts from the installed packages and stops the build if one is missing or not listed.
+
 ## MediaPipe Face Landmarker
 
 - **Runtime:** [`@mediapipe/tasks-vision`](https://www.npmjs.com/package/@mediapipe/tasks-vision) (Apache License 2.0). Its WASM files are copied from `node_modules` into the site at dev/build time (`apps/web/scripts/copy-assets.mjs`) so the app serves them itself.
